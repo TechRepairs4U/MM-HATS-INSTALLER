@@ -1,5 +1,47 @@
 [
   {
+    "tag": "windows-v2.1.9",
+    "file": "Magic-Monkei-HATS-Installer-2.1.9-Windows-source.zip",
+    "bytes": 1558622,
+    "sha256": "445124478329ff0725c296f438158744691e0a91643f55e77233ccdf0a1b9407",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.9/Magic-Monkei-HATS-Installer-2.1.9-Windows-source.zip"
+  },
+  {
+    "tag": "windows-v2.1.9",
+    "file": "Magic-Monkei-HATS-Installer-2.1.9-Windows-x64.zip",
+    "bytes": 90203554,
+    "sha256": "f019195b5b8c3fe1ac424ea6438e44249c38998f248c69491a3ceda2927c0471",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.9/Magic-Monkei-HATS-Installer-2.1.9-Windows-x64.zip"
+  },
+  {
+    "tag": "windows-v2.1.9",
+    "file": "Magic-Monkei-HATS-Installer.x64.exe",
+    "bytes": 96128460,
+    "sha256": "2baaf7ea7ae3c6b7eff6d80027bbcf287ea2fd34ee34efa7e3b8aa21d1b9e23c",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.9/Magic-Monkei-HATS-Installer.x64.exe"
+  },
+  {
+    "tag": "v2.1.10",
+    "file": "MM-HATS-INSTALLER-2.1.10-source.tar.gz",
+    "bytes": 10294493,
+    "sha256": "b8af2e54204b78eff382941c5f16b4288a87d6e779c5c4723de2c4b8f2de593f",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.10/MM-HATS-INSTALLER-2.1.10-source.tar.gz"
+  },
+  {
+    "tag": "v2.1.10",
+    "file": "MM-HATS-INSTALLER-2.1.10.nsp",
+    "bytes": 8733912,
+    "sha256": "d65e837a1a302baf125f60415afc14901461ec75b1fa94f5fbd12eabad56b054",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.10/MM-HATS-INSTALLER-2.1.10.nsp"
+  },
+  {
+    "tag": "v2.1.10",
+    "file": "MM-HATS-INSTALLER-2.1.10.zip",
+    "bytes": 5688946,
+    "sha256": "81575ede1b69b59661dc1506abb7f10b115654e2acc7bf978c00dcbf53179b5b",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.10/MM-HATS-INSTALLER-2.1.10.zip"
+  },
+  {
     "tag": "v2.1.9",
     "file": "MM-HATS-INSTALLER-2.1.9.nsp",
     "bytes": 8731864,
