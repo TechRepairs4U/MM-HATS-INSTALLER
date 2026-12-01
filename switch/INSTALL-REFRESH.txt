@@ -1,0 +1,29 @@
+MM HATS INSTALLER 2.1.10
+
+Install the full NRO ZIP or the NSP, then close and reopen the application.
+The NRO includes the matching payload and repairs its companion files on startup.
+An old installer payload is rejected before starting an install.
+
+The selected HATS pack supplies the exact utility files to update. HOC overlays,
+new applications and their matching settings are no longer blocked by the old
+static utility list. Unrelated games, saves and excluded paths remain protected.
+
+After a successful installation, the new pack's hekate_ipl.ini and other boot
+files stay installed. Temporary launch backups are discarded so reopening the
+installer cannot copy old Hekate files back. Only bootloader/ini/android.ini and
+the older bootloader/ini/00-android.ini configuration are retained in place.
+
+The incompatible HOME Menu theme folder atmosphere/contents/0100000000001000
+is removed during HATS installation in every mode, including overwrite. The
+normal HATS backup includes it when backups are enabled. Firmware installation
+also moves this theme folder into /sdbackup before applying the system update.
+Install a compatible theme after the update if wanted. Other game title folders
+are not targeted by this theme cleanup.
+
+Validation includes the actual payload copy/delete functions on an in-memory
+card, HOC replacement, exact-path handoff, exclusions, Android retention, theme
+removal, startup repair and updater tests, plus complete devkitPro builds and
+NRO/NSP package checks. Physical Switch testing has not been performed.
+
+Source: app, payload, tests and assets only. No Atmosphere firmware source or
+custom Atmosphere patches are included.

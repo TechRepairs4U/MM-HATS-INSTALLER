@@ -5,15 +5,20 @@
 #include "managed_switch_apps.h"
 
 /* Shared by the NRO backup and bare-metal installer. No platform dependencies. */
-#define MM_CONTENTS_PROTECTION_MARKER "MM GitHub exclusions v3"
+#define MM_CONTENTS_PROTECTION_MARKER "MM pack refresh v4"
 #define MM_CONTENTS_POLICY_PATH "/config/mm-tools/managed-sysmodules.txt"
 #define MM_MAX_EXTRA_SYSMODULES 64
 #define MM_MAX_PRESERVE_PATHS 1024
 #define MM_MAX_PRESERVE_BYTES 65536
 #define MM_MAX_PRESERVE_PATH_LENGTH 255
-#define MM_MAX_POLICY_TEXT (MM_MAX_PRESERVE_BYTES + MM_MAX_PRESERVE_PATHS * 2 + MM_MAX_EXTRA_SYSMODULES * 19 + 128)
+#define MM_MAX_PACK_BYTES 131072
+#define MM_MAX_PACK_FILES 2048
+#define MM_MAX_POLICY_TEXT (MM_MAX_PACK_BYTES + MM_MAX_PACK_FILES * 2 + MM_MAX_PRESERVE_BYTES + MM_MAX_PRESERVE_PATHS * 2 + MM_MAX_EXTRA_SYSMODULES * 19 + 128)
 
 typedef struct {
+    unsigned pack_count;
+    unsigned pack_size;
+    char pack_paths[MM_MAX_PACK_BYTES];
     unsigned count;
     char ids[MM_MAX_EXTRA_SYSMODULES][17];
     unsigned preserve_count;
@@ -81,6 +86,59 @@ static inline int mm_policy_preserve(mm_contents_policy* policy, const char* pat
     policy->preserve_size += (unsigned)length + 1;
     ++policy->preserve_count;
     return 1;
+}
+
+static inline int mm_policy_pack_file(mm_contents_policy* policy, const char* path, size_t length) {
+    if (!mm_path_is_within(path, "switch")) return 0;
+    if (!path || !length || length > MM_MAX_PRESERVE_PATH_LENGTH) return 0;
+    char normalized[MM_MAX_PRESERVE_PATH_LENGTH + 1];
+    size_t component = 0;
+    for (size_t i = 0; i <= length; ++i) {
+        const char c = i == length ? '\0' : (path[i] == '\\' ? '/' : mm_path_lower(path[i]));
+        if (c == '/' || i == length) {
+            const size_t n = i - component;
+            if (!n || (n == 1 && normalized[component] == '.') ||
+                (n == 2 && normalized[component] == '.' && normalized[component + 1] == '.')) return 0;
+            if (normalized[i - 1] == ' ' || normalized[i - 1] == '.') return 0;
+            component = i + 1;
+        } else if ((unsigned char)c < 32 || c == 127 || c == ':' || c == '*' || c == '?' ||
+                   c == '"' || c == '<' || c == '>' || c == '|') return 0;
+        normalized[i] = c;
+    }
+    for (unsigned pos = 0; pos < policy->pack_size;) {
+        const char* existing = policy->pack_paths + pos;
+        if (!strcmp(existing, normalized)) return 1;
+        pos += (unsigned)strlen(existing) + 1;
+    }
+    if (policy->pack_count == MM_MAX_PACK_FILES ||
+        length + 1 > MM_MAX_PACK_BYTES - policy->pack_size) return 0;
+    memcpy(policy->pack_paths + policy->pack_size, normalized, length + 1);
+    policy->pack_size += (unsigned)length + 1;
+    ++policy->pack_count;
+    return 1;
+}
+
+static inline int mm_is_pack_file(const mm_contents_policy* policy, const char* path, int directory) {
+    if (!policy) return 0;
+    for (unsigned pos = 0; pos < policy->pack_size;) {
+        const char* file = policy->pack_paths + pos;
+        if (directory) {
+            const char* relative = mm_sd_relative_path(path);
+            size_t n = strlen(relative), i = 0;
+            while (n && (relative[n-1] == '/' || relative[n-1] == '\\')) --n;
+            while (i < n && file[i] && mm_path_lower(relative[i] == '\\' ? '/' : relative[i]) == file[i]) ++i;
+            if (i == n && file[n] == '/') return 1;
+        } else if (mm_path_is_root(path, file)) return 1;
+        pos += (unsigned)strlen(file) + 1;
+    }
+    return 0;
+}
+
+static inline int mm_is_android_config(const char* path) {
+    return mm_path_is_root(path, "bootloader/ini/android.ini") || mm_path_is_root(path, "bootloader/ini/00-android.ini");
+}
+static inline int mm_is_home_menu_theme(const char* path) {
+    return mm_path_is_within(path, "atmosphere/contents/0100000000001000");
 }
 
 static inline int mm_is_excluded_path(const mm_contents_policy* policy, const char* path) {
@@ -181,15 +239,20 @@ static inline int mm_is_managed_switch_path(const char* path, int is_directory) 
 }
 
 static inline int mm_is_protected_install_path(const mm_contents_policy* policy, const char* path, int is_directory) {
+    // The old HOME Menu theme must be backed up and removed on every update.
+    if (mm_is_home_menu_theme(path)) return 0;
+    if (mm_is_android_config(path)) return 1;
     // The running installer owns its versioned files. A HATS pack must never
     // downgrade them. The staging tree is temporary input, not installed data.
     return mm_path_is_within(path, "switch/mm-tools") ||
         (mm_path_is_within(path, "config/mm-tools") && !mm_path_is_within(path, "config/mm-tools/hats-staging")) ||
         mm_is_excluded_path(policy, path) || mm_is_protected_contents(policy, path) ||
-        (mm_path_is_within(path, "switch") && !mm_is_managed_switch_path(path, is_directory));
+        (mm_path_is_within(path, "switch") && !mm_is_managed_switch_path(path, is_directory) && !mm_is_pack_file(policy, path, is_directory));
 }
 
 static inline int mm_keep_install_parent(const mm_contents_policy* policy, const char* path) {
+    if (mm_is_home_menu_theme(path)) return 0;
+    if (mm_path_is_root(path, "bootloader") || mm_path_is_root(path, "bootloader/ini")) return 1;
     // Shared app directories may contain protected saves, ports or caches.
     if (mm_keep_contents_parent(path) || mm_path_is_within(path, "switch") ||
         mm_path_is_within("config/mm-tools", mm_sd_relative_path(path))) return 1;
@@ -231,6 +294,8 @@ static inline int mm_parse_contents_policy(mm_contents_policy* policy, const cha
             memcpy(id, data + 2, 16);
             id[16] = 0;
             if (!mm_policy_add(parsed, id)) break;
+        } else if (data[0] == 'F') {
+            if (!mm_policy_pack_file(parsed, data + 2, length)) break;
         } else if (data[0] == 'P') {
             if (!mm_policy_preserve(parsed, data + 2, length)) break;
         } else break;

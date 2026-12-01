@@ -87,6 +87,11 @@ inline std::string SerializeContentsPolicy(const mm_contents_policy& policy) {
         result += '\n';
         pos += std::strlen(path) + 1;
     }
+    for (unsigned pos = 0; pos < policy.pack_size;) {
+        const char* path = policy.pack_paths + pos;
+        result += "F "; result += path; result += '\n';
+        pos += std::strlen(path) + 1;
+    }
     result += "END\n";
     return result;
 }

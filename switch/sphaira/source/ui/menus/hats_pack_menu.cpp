@@ -56,6 +56,28 @@ void LoadContentsPolicy(const fs::FsPath& staging_path, mm_contents_policy& poli
     }
 }
 
+// Derive exact utility-file ownership from this selected pack. Unknown games
+// outside the pack remain protected; GitHub exclusions still take precedence.
+auto AddStagedFiles(fs::FsNativeSd& fs, const fs::FsPath& staging, const std::string& relative, mm_contents_policy& policy) -> Result {
+    fs::Dir dir;
+    const fs::FsPath path = std::string(staging.s) + "/" + relative;
+    R_TRY(fs.OpenDirectory(path, FsDirOpenMode_ReadDirs | FsDirOpenMode_ReadFiles, &dir));
+    std::vector<FsDirectoryEntry> entries;
+    R_TRY(dir.ReadAll(entries));
+    for (const auto& entry : entries) {
+        if (!strcmp(entry.name, ".") || !strcmp(entry.name, "..")) continue;
+        const std::string child = relative + "/" + entry.name;
+        if (entry.type == FsDirEntryType_Dir) { R_TRY(AddStagedFiles(fs, staging, child, policy)); }
+        else if (entry.type == FsDirEntryType_File) {
+            if (mm_path_is_within(child.c_str(), "switch")) { R_UNLESS(mm_policy_pack_file(&policy, child.c_str(), child.size()), 0x66B); }
+            char id[17];
+            if (mm_contents_title_id(child.c_str(), id) && !strcasecmp(entry.name, "exefs.nsp") && strcmp(id, "0100b00b51230000"))
+                { R_UNLESS(mm_policy_add(&policy, id), 0x66B); }
+        }
+    }
+    return 0;
+}
+
 constexpr Result Result_ExclusionsUnavailable = 0x66A;
 constexpr Result Result_ExclusionsInvalid = 0x66B;
 
@@ -161,6 +183,9 @@ auto PrepareProtectedInstaller(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::
     core.Close();
     auto policy = std::make_unique<mm_contents_policy>();
     LoadContentsPolicy(staging.c_str(), *policy);
+    R_TRY(AddStagedFiles(fs, staging.c_str(), "switch", *policy));
+    if (fs.DirExists((staging + "/atmosphere/contents").c_str()))
+        R_TRY(AddStagedFiles(fs, staging.c_str(), "atmosphere/contents", *policy));
     R_TRY(FetchGithubExclusions(pbox, *policy, error));
     // Backup and the rebooted payload receive exactly the same fresh snapshot.
     if (App::GetBackupEnabled()) R_TRY(BackupExistingFolders(pbox, *policy));
@@ -245,14 +270,14 @@ auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsP
             Result rc = CopyDirectoryRecursive(pbox, fs, src_path, dst_path, policy);
             if (R_FAILED(rc)) {
                 hats_log_write("hats: warning - failed to copy directory %s: 0x%X, continuing...\n", static_cast<const char*>(src_path), rc);
-                // Continue anyway - don't abort entire backup
+                return rc;
             }
         } else if (entry.type == FsDirEntryType_File) {
             // Copy file
             Result rc = pbox->CopyFile(&fs, src_path, dst_path, true); // single threaded for SD to SD
             if (R_FAILED(rc)) {
                 hats_log_write("hats: warning - failed to copy file %s: 0x%X, continuing...\n", static_cast<const char*>(src_path), rc);
-                // Continue anyway - don't abort entire backup
+                return rc;
             }
         }
     }
@@ -755,7 +780,7 @@ void PackMenu::DownloadAndInstall() {
 
 void PackMenu::ShowLaunchDialog() {
     App::Push<OptionBox>(
-        "HATS Pack ready!\n\nLaunch HATS installer?",
+        "HATS Pack ready!\n\nNew pack files replace old versions. Only Android boot config is retained. The old HOME Menu theme is removed to prevent update crashes.\n\nLaunch HATS installer?",
         "Back"_i18n, "Launch"_i18n, 1, [](auto op_index) {
             if (!op_index || *op_index != 1) {
                 hats_log_write("hats: user chose not to launch installer\n");
@@ -1121,7 +1146,7 @@ void CacheManagerMenu::ReinstallFromCache() {
                         hats_log_write("hats: reinstall from cache complete\n");
                         // Show launch dialog similar to normal install
                         App::Push<OptionBox>(
-                            "HATS Pack ready!\n\nLaunch HATS installer?",
+                            "HATS Pack ready!\n\nNew pack files replace old versions. Only Android boot config is retained. The old HOME Menu theme is removed to prevent update crashes.\n\nLaunch HATS installer?",
                             "Back"_i18n, "Launch"_i18n, 1, [](auto op_index) {
                                 if (!op_index || *op_index != 1) {
                                     return;

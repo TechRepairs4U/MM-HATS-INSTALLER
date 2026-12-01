@@ -99,6 +99,19 @@ Result InstallValidatedFirmware(ProgressBox* pbox, bool use_exfat, const fs::FsP
         svcSleepThread(50'000'000);
     }
 
+    // A theme built for the previous HOME Menu can crash the first new boot.
+    // Move it outside Atmosphere before committing firmware; retain recovery data.
+    fs::FsNativeSd sd;
+    R_TRY(sd.GetFsOpenResult());
+    constexpr const char* theme = "/atmosphere/contents/0100000000001000";
+    if (sd.DirExists(theme)) {
+        pbox->NewTransfer("Disabling old HOME Menu theme...");
+        R_TRY(sd.CreateDirectoryRecursively("/sdbackup"));
+        const fs::FsPath saved = "/sdbackup/home-menu-theme-" + std::to_string(armGetSystemTick());
+        R_TRY(sd.RenameDirectory(theme, saved));
+        R_TRY(sd.Commit());
+        log_write("firmware: old HOME Menu theme moved to %s\n", saved.s);
+    }
     pbox->NewTransfer("Applying system update...");
     return amssuApplyPreparedUpdate();
 }
@@ -780,6 +793,7 @@ void FirmwareMenu::PromptInstallFirmware(const std::string& display_name, const 
                 message += "Running: " + sphaira::hats::DescribeRunningBuild(m_running_build) + "\n\n";
                 message += use_exfat ? "FAT32 + exFAT support\n" : "FAT32 support only\n";
                 message += "Do not power off the console during installation.";
+                message += "\nThe old HOME Menu theme will be moved to /sdbackup to prevent boot crashes.";
                 App::Push<OptionBox>(message, "Cancel"_i18n, "Install"_i18n, 1,
                     [this, display_name, path](auto op_index) {
                         if (op_index && *op_index == 1) {

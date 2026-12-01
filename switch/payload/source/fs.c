@@ -131,8 +131,10 @@ int file_copy(const char *src, const char *dst) {
     FILINFO fno;
     int res;
 
+    // Never install a HOME Menu theme built for a different system version.
+    if (mm_is_home_menu_theme(dst)) { log_write("SKIP old HOME Menu theme: %s\n", dst); return FR_OK; }
     // A pack must not recreate the one-use policy consumed by this payload.
-    if (mm_path_is_root(dst, "config/mm-tools/managed-sysmodules.txt")) return FR_OK;
+    if (mm_path_is_root(dst, "config/mm-tools/managed-sysmodules.txt") || mm_path_is_root(dst, "config/mm-tools/hekate_ipl.ini.bak") || mm_path_is_root(dst, "bootloader/hekate_ipl.ini.bak") || mm_path_is_root(dst, "payload.bak") || mm_path_is_root(dst, "bootloader/update.bak")) return FR_OK;
 
     // Never overwrite game/mod files or unrecognised Switch files.
     if (mm_is_excluded_path(contents_policy, dst)) {
@@ -322,7 +324,7 @@ int folder_copy(const char *src, const char *dst) {
     if (!dst_path) {
         return FR_NOT_ENOUGH_CORE;
     }
-    if (mm_is_excluded_path(contents_policy, dst_path)) {
+    if (mm_is_home_menu_theme(dst_path) || mm_is_excluded_path(contents_policy, dst_path)) {
         log_write("EXCLUDE: %s\n", dst_path);
         free(dst_path);
         return FR_OK;

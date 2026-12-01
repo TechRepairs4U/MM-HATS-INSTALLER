@@ -33,7 +33,7 @@ option(ENABLE_DEVOPTAB_SFTP "" OFF)
 # MINOR: new features (backwards compatible)
 # PATCH: bug fixes (backwards compatible)
 set(HATS_TOOLS_APP_NAME "MM HATS INSTALLER")
-set(HATS_TOOLS_VERSION "2.1.9")
+set(HATS_TOOLS_VERSION "2.1.10")
 set(sphaira_VERSION ${HATS_TOOLS_VERSION})
 
 project(mm-tools
@@ -604,6 +604,9 @@ target_compile_options(nanovg PRIVATE
     --embed-dir=${CMAKE_BINARY_DIR}/_deps/nanovg-build
 )
 set_target_properties(nanovg PROPERTIES CXX_STANDARD 26)
+# #embed reads these during compilation; ROMFS dependencies alone only order
+# packaging. Ensure a clean parallel build generates all three shaders first.
+add_dependencies(nanovg fill_aa_fsh fill_fsh fill_vsh)
 
 file(READ ${nanovg_SOURCE_DIR}/include/nanovg/framework/CShader.h NANOVG_CSHADER_H)
 string(FIND "${NANOVG_CSHADER_H}" "bool load(CMemPool& pool, const void* data, size_t size);" NANOVG_CSHADER_H_HAS_MEMORY_LOAD)

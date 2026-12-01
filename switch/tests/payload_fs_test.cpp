@@ -325,5 +325,46 @@ int main() {
     put("config/mm-tools/policy.txt", MM_CONTENTS_PROTECTION_MARKER "\nP fallout1\n");
     assert(load_contents_policy("config/mm-tools/policy.txt") == FR_INVALID_PARAMETER);
     assert(folder_delete("saltysd/new.bin") == FR_OK && nodes.contains("saltysd/new.bin"));
-    std::cout << "Payload copy/delete protection and GitHub exclusion tests passed.\n";
+    // The new handoff authorises exact files from the selected HATS pack,
+    // including HOC and settings that the old static catalogue missed.
+    put("config/mm-tools/policy.txt", MM_CONTENTS_PROTECTION_MARKER "\nF switch/.overlays/horizon-oc-overlay.ovl\nF switch/newutility/app.nro\nF switch/newutility/config.ini\nS 00ff0000a53bb665\nEND\n");
+    assert(load_contents_policy("config/mm-tools/policy.txt") == FR_OK);
+    for (const std::string p : {"switch/.overlays/horizon-oc-overlay.ovl", "switch/newutility/app.nro", "switch/newutility/config.ini", "atmosphere/contents/00ff0000a53bb665/exefs.nsp"}) {
+        put(p, "old"); put(staging + p, "new pack");
+        assert(file_copy((staging + p).c_str(), p.c_str()) == FR_OK);
+        assert(nodes.at(p).data == "new pack");
+    }
+    put("switch/newutility/save.dat", "keep save");
+    assert(folder_delete("SWITCH/NewUtility") == FR_OK);
+    assert(nodes.at("switch/newutility/save.dat").data == "keep save");
+    assert(!nodes.contains("switch/newutility/config.ini"));
+    assert(folder_copy((staging + "switch/newutility").c_str(), "switch") == FR_OK);
+    assert(nodes.at("switch/newutility/config.ini").data == "new pack");
+
+    put("bootloader/ini/android.ini", "my Android");
+    put("bootloader/ini/00-android.ini", "my older Android");
+    put("bootloader/ini/sys_cfw.ini", "old HOC settings");
+    put("bootloader/hekate_ipl.ini", "old boot config");
+    put(staging + "bootloader/ini/android.ini", "generic Android");
+    put(staging + "bootloader/ini/sys_cfw.ini", "new HOC settings");
+    put(staging + "bootloader/hekate_ipl.ini", "new boot config");
+    assert(folder_delete("bootloader") == FR_OK);
+    assert(folder_copy((staging + "bootloader").c_str(), "sd:/") == FR_OK);
+    assert(nodes.at("bootloader/ini/android.ini").data == "my Android");
+    assert(nodes.at("bootloader/ini/00-android.ini").data == "my older Android");
+    assert(nodes.at("bootloader/ini/sys_cfw.ini").data == "new HOC settings");
+    assert(nodes.at("bootloader/hekate_ipl.ini").data == "new boot config");
+
+    const std::string theme = "atmosphere/contents/0100000000001000";
+    put(theme + "/romfs/lyt/residentmenu.szs", "crashing theme");
+    put(staging + theme + "/romfs/lyt/residentmenu.szs", "outdated pack theme");
+    put("config/mm-tools/policy.txt", MM_CONTENTS_PROTECTION_MARKER "\nP atmosphere/contents/0100000000001000\nEND\n");
+    assert(load_contents_policy("config/mm-tools/policy.txt") == FR_OK);
+    assert(folder_delete(theme.c_str()) == FR_OK && !nodes.contains(theme));
+    assert(folder_copy((staging + theme).c_str(), "atmosphere/contents") == FR_OK && !nodes.contains(theme));
+    assert(file_copy((staging + theme + "/romfs/lyt/residentmenu.szs").c_str(), (theme + "/romfs/lyt/residentmenu.szs").c_str()) == FR_OK && !nodes.contains(theme));
+    // A pack cannot recreate temporary launch backups after they were retired.
+    put(staging + "payload.bak", "old payload");
+    assert(file_copy((staging + "payload.bak").c_str(), "payload.bak") == FR_OK && !nodes.contains("payload.bak"));
+    std::cout << "Payload copy/delete, HOC refresh, Android-only config and HOME Menu cleanup tests passed.\n";
 }

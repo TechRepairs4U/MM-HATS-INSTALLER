@@ -8,6 +8,19 @@ using namespace sphaira::ui::menu::hats;
 
 int main(int argc, char** argv) {
     auto policy = std::make_unique<mm_contents_policy>();
+    assert(mm_policy_pack_file(policy.get(), "switch/.overlays/horizon-oc-overlay.ovl", strlen("switch/.overlays/horizon-oc-overlay.ovl")));
+    assert(mm_is_pack_file(policy.get(), "SD:/SWITCH/.OVERLAYS", true));
+    assert(!mm_is_pack_file(policy.get(), "switch/.overlay", true));
+    assert(!mm_policy_pack_file(policy.get(), "../outside", 10));
+    assert(!mm_policy_pack_file(policy.get(), "switch/../outside", 17));
+    {
+        const auto encoded = SerializeContentsPolicy(*policy);
+        auto decoded = std::make_unique<mm_contents_policy>();
+        assert(mm_parse_contents_policy(decoded.get(), encoded.data(), encoded.size()));
+        assert(mm_is_pack_file(decoded.get(), "switch/.overlays/horizon-oc-overlay.ovl", false));
+        const std::string old = "MM GitHub exclusions v3\nEND\n";
+        assert(!mm_parse_contents_policy(decoded.get(), old.data(), old.size()));
+    }
     auto parse = [&](const std::string& json) { return ParseGithubExclusions(*policy, json.data(), json.size()); };
     assert(mm_policy_add(policy.get(), "4200000000001234"));
     assert(parse(R"({"schema_version":1,"preserve_paths":["Fallout1","saltysd/exceptions.txt","Games/Jazz2","switch/daybreak.nro","atmosphere/contents/4200000000001234","fallout1"]})"));

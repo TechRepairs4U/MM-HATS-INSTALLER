@@ -579,6 +579,8 @@ static void delete_existing_install_folders(void) {
     }
 }
 
+static bool pack_installed = false;
+
 static void do_install(void) {
     int res;
 
@@ -611,6 +613,13 @@ static void do_install(void) {
         return;
     }
 
+    // Remove the incompatible HOME Menu theme in every mode, including overwrite.
+    if (file_exists("sd:/atmosphere/contents/0100000000001000")) {
+        res = folder_delete("sd:/atmosphere/contents/0100000000001000");
+        print_result("Removing old HOME Menu theme", res);
+        if (res != FR_OK) return;
+    }
+
     // Step 1: Delete existing install folders before copying staging.
     set_color(COLOR_YELLOW);
     gfx_printf("Step 1: Preparing install folders [%s]...\n", mode_names[install_mode]);
@@ -639,6 +648,15 @@ static void do_install(void) {
         gfx_printf("Installation failed. Staged files kept for retry.\n");
         return;
     }
+
+    // The downloaded boot configuration is authoritative after success. Delete
+    // temporary launch backups so menu startup cannot restore the old Hekate.
+    pack_installed = true;
+    const char* launch_backups[] = {HEKATE_INI_BAK, HEKATE_INI_LEGACY_BAK, "sd:/payload.bak", "sd:/bootloader/update.bak"};
+    for (unsigned i = 0; i < sizeof(launch_backups) / sizeof(launch_backups[0]); ++i) {
+        if (file_exists(launch_backups[i])) print_result("Discarding old launch backup", f_unlink(launch_backups[i]));
+    }
+    gfx_printf("Keeping new pack boot settings. Android config retained.\n");
 
     // Step 4: Cleanup staging folder
     set_color(COLOR_YELLOW);
@@ -748,8 +766,8 @@ void ipl_main(void) {
     // Perform the installation
     do_install();
 
-    // Restore hekate_ipl.ini from backup after installation completes
-    if (restore_hekate_ini()) {
+    // Restore temporary launch changes only when installation did not complete.
+    if (!pack_installed && restore_hekate_ini()) {
         set_color(COLOR_GREEN);
         gfx_printf("\n[OK] hekate_ipl.ini restored\n");
         set_color(COLOR_WHITE);
@@ -758,6 +776,10 @@ void ipl_main(void) {
     // Logging disabled
     // log_close();
 
+    if (total_errors) {
+        gfx_printf("Installation needs attention. Review errors above; files kept for recovery.\n");
+        while (1) bpmp_halt();
+    }
     // Launch payload after installation
     gfx_printf("\nLaunching payload in 3 seconds...\n");
     msleep(3000);
