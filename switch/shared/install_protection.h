@@ -5,7 +5,7 @@
 #include "managed_switch_apps.h"
 
 /* Shared by the NRO backup and bare-metal installer. No platform dependencies. */
-#define MM_CONTENTS_PROTECTION_MARKER "MM pack refresh v5"
+#define MM_CONTENTS_PROTECTION_MARKER "MM pack refresh v6"
 #define MM_CONTENTS_POLICY_PATH "/config/mm-tools/managed-sysmodules.txt"
 #define MM_MAX_EXTRA_SYSMODULES 64
 #define MM_MAX_PRESERVE_PATHS 1024
@@ -13,7 +13,9 @@
 #define MM_MAX_PRESERVE_PATH_LENGTH 255
 #define MM_MAX_PACK_BYTES 131072
 #define MM_MAX_PACK_FILES 2048
-#define MM_MAX_POLICY_TEXT (MM_MAX_PACK_BYTES + MM_MAX_PACK_FILES * 2 + MM_MAX_PRESERVE_BYTES + MM_MAX_PRESERVE_PATHS * 2 + MM_MAX_EXTRA_SYSMODULES * 19 + 128)
+#define MM_DEFERRED_BYTES 32768
+#define MM_BACKUP_STAMP 15
+#define MM_MAX_POLICY_TEXT (2 * MM_DEFERRED_BYTES + MM_MAX_PACK_BYTES + MM_MAX_PACK_FILES * 2 + MM_MAX_PRESERVE_BYTES + MM_MAX_PRESERVE_PATHS * 2 + MM_MAX_EXTRA_SYSMODULES * 19 + 128)
 
 typedef struct {
     unsigned pack_count;
@@ -24,6 +26,8 @@ typedef struct {
     unsigned preserve_count;
     unsigned preserve_size;
     char preserve_paths[MM_MAX_PRESERVE_BYTES];
+    unsigned deferred_size;
+    char deferred[MM_DEFERRED_BYTES];
 } mm_contents_policy;
 
 static inline char mm_path_lower(char c) {
@@ -149,6 +153,7 @@ static inline int mm_card_data(const char* path) {
         "switch/games", "switch/ports", "config/nx-fancontrol", "config/nexusmanager",
         "config/nexus-manager", "atmosphere/usb_content", "atmosphere/usb_badges",
         "atmosphere/config/usb_slot_preferences.bin", "atmosphere/automatic_backups",
+        "atmosphere/bluetooth_devices.db",
         "atmosphere/crash_reports", "atmosphere/erpt_reports", "atmosphere/fatal_reports",
         "atmosphere/dumps", "atmosphere/logs"
     };
@@ -313,6 +318,36 @@ static inline int mm_keep_install_parent(const mm_contents_policy* policy, const
     return 0;
 }
 
+// Each deferred file uses the original backup's timestamp. No destination
+// paths are accepted from the card. The payload derives them under /sdbackup.
+static inline int mm_defer_backup(mm_contents_policy* policy, const char* stamp, const char* path, size_t length) {
+    if (!policy || !stamp || !path || length > MM_MAX_PRESERVE_PATH_LENGTH || length < 8 ||
+        length + MM_BACKUP_STAMP + 2 > MM_DEFERRED_BYTES - policy->deferred_size) return 0;
+    for (size_t i = 0; i < MM_BACKUP_STAMP; ++i)
+        if (i == 8 ? stamp[i] != '_' : (stamp[i] < '0' || stamp[i] > '9')) return 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= length; ++i) {
+        if (i == length || path[i] == '/') {
+            if (i == start || path[i-1] == '.' || path[i-1] == ' ') return 0;
+            start = i + 1;
+        } else if ((unsigned char)path[i] < 32 || (unsigned char)path[i] > 126 ||
+                   path[i] == ':' || path[i] == '\\' || path[i] == '*' || path[i] == '?' ||
+                   path[i] == '"' || path[i] == '<' || path[i] == '>' || path[i] == '|') return 0;
+    }
+    char* row = policy->deferred + policy->deferred_size;
+    memcpy(row, stamp, MM_BACKUP_STAMP);
+    row[MM_BACKUP_STAMP] = ' ';
+    char* file = row + MM_BACKUP_STAMP + 1;
+    memcpy(file, path, length);
+    file[length] = 0;
+    // Bootloader files may change to start the installer. Back those up
+    // before the reboot or stop. Never read games or installer resources.
+    if (!(mm_path_is_within(file, "atmosphere") || mm_path_is_within(file, "switch")) ||
+        !strchr(file, '/') || mm_is_protected_install_path(policy, file, 0)) return 0;
+    policy->deferred_size += (unsigned)length + MM_BACKUP_STAMP + 2;
+    return 1;
+}
+
 // Strict, bounded wire format. Invalid/truncated policies never grant access.
 static inline int mm_parse_contents_policy(mm_contents_policy* policy, const char* data, size_t size) {
     const size_t header_size = sizeof(MM_CONTENTS_PROTECTION_MARKER "\n") - 1;
@@ -329,7 +364,14 @@ static inline int mm_parse_contents_policy(mm_contents_policy* policy, const cha
         const char* end = (const char*)memchr(data, '\n', size);
         if (!end || end - data < 3 || data[1] != ' ') break;
         const size_t length = (size_t)(end - data) - 2;
-        if (data[0] == 'S') {
+        if (data[0] == 'L') {
+            if (length <= MM_BACKUP_STAMP + 1 || data[2 + MM_BACKUP_STAMP] != ' ' ||
+                !mm_defer_backup(parsed, data + 2, data + 3 + MM_BACKUP_STAMP,
+                    length - MM_BACKUP_STAMP - 1)) break;
+        } else if (parsed->deferred_size) {
+            // All ordinary policy rules must precede any queued files.
+            break;
+        } else if (data[0] == 'S') {
             char id[17];
             if (length != 16) break;
             memcpy(id, data + 2, 16);

@@ -6,7 +6,7 @@ Download the HATS installer for your device:
 | --- | --- |
 | Windows x64 | [Windows 2.1.10](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/windows-v2.1.10) |
 | macOS 14+ — Apple Silicon and Intel | [macOS 2.3.2](https://github.com/TechRepairs4U/Hats-App-Mac/releases/tag/macos-v2.3.2) |
-| Nintendo Switch | [Switch v2.1.11](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/v2.1.11) |
+| Nintendo Switch | [Switch v2.1.12](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/v2.1.12) |
 
 The Nintendo Switch app source is in [switch/](switch/), with a matching source
 archive attached to the Switch release. Build instructions are in
@@ -18,12 +18,17 @@ HATS.Minimalistic and Nexus+MM. The installers clear old patches and startup
 files for retired services and fill in missing MM installer resources.
 See [Switch changes](switch/INSTALL-REFRESH.txt) and [Windows source](desktop/windows/README.md).
 
+Switch 2.1.12 retries files in use during backup. If a file under
+`atmosphere` or `switch` is still locked and can be safely backed up on
+restart, the installer copies and checks it before cleanup. A failed backup
+still stops the update. The external Bluetooth pairing database is preserved.
+
 On Switch, keep backups enabled and select **Install option → Refresh Atmosphere
 (recommended)** for cleanup. **Overwrite only** keeps older files. The installer
 checks required boot and service files before cleanup and reads back copied files
 before reporting success.
 
-Switch v2.1.11 reads the **current firmware and running AMS/Magic Monkei build**
+Switch v2.1.12 reads the **current firmware and running AMS/Magic Monkei build**
 directly from the Switch. Firmware installation no longer requires
 `HATS_VERSION.txt` or a HATS release-note compatibility check. The old
 unverified-HATS/Force dialog is removed; firmware validation, downgrade/fuse

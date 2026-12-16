@@ -631,6 +631,19 @@ static void do_install(void) {
     }
     if (res != FR_OK) { print_result("Staged boot settings", res); return; }
 
+    // While Horizon was running it could hold open live files. Finish and
+    // read back each queued backup before the first removal in any mode.
+    if (pending_backups()) {
+        const char *failed = NULL;
+        gfx_printf("Backing up files held open before restart...\n");
+        res = finish_locked_backups(&failed);
+        print_result("Finishing locked file backups", res);
+        if (res != FR_OK) {
+            gfx_printf("Backup failed: %s\nNo pack cleanup started.\n", failed ? failed : "unknown file");
+            return;
+        }
+    }
+
     // Remove the incompatible HOME Menu theme in every mode, including overwrite.
     if (file_exists("sd:/atmosphere/contents/0100000000001000")) {
         res = folder_delete("sd:/atmosphere/contents/0100000000001000");

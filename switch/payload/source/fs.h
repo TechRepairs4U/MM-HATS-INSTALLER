@@ -13,6 +13,8 @@ int file_copy(const char *src, const char *dst);
 int folder_copy(const char *src, const char *dst);
 int folder_delete(const char *path);
 int load_contents_policy(const char *path);
+unsigned pending_backups(void);
+int finish_locked_backups(const char **failed_path);
 
 // File logging
 void log_init(const char *path);

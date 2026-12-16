@@ -90,6 +90,42 @@ int main(int argc, char** argv) {
     assert(!parse(std::string(HATS_EXCLUSIONS_MAX_JSON + 1, ' ')));
     assert(!mm_policy_preserve(policy.get(), std::string(256, 'a').c_str(), 256));
 
+    {
+        auto locks = std::make_unique<mm_contents_policy>();
+        const auto stamp = "20261216_222252";
+        unsigned calls = 0, waits = 0;
+        constexpr unsigned busy = 0xE02;
+        auto send = [&](const char* path, unsigned result, bool missing, bool temporary = false) {
+            calls = waits = 0;
+            return CopyOrDeferBackup(*locks, stamp, path, busy,
+                [&] { return ++calls > 1 && temporary ? 0u : result; },
+                [=] { return missing; }, [&] { ++waits; });
+        };
+        assert(!send("/atmosphere/test", busy, true, true));
+        assert(calls == 2 && waits == 1 && !locks->deferred_size);
+        assert(send("/atmosphere/test", 0x402, true) == 0x402 && calls == 1);
+        assert(send("/atmosphere/test", busy, false) == busy && calls == 1);
+        assert(send("sd:/bootloader/hekate_ipl.ini", busy, true) == busy);
+        assert(send("sdmc:/atmosphere/usb_content/usb_map.bin", busy, true) == busy);
+        assert(send("/atmosphere/bluetooth_devices.db", busy, true) == busy);
+        assert(send("/atmosphere/../other", busy, true) == busy);
+        assert(send("/atmosphere/foo\\test", busy, true) == busy);
+        assert(send("/switch/recvx/recvx.nro", busy, true) == busy);
+        assert(!locks->deferred_size);
+        assert(!send("sdmc:/atmosphere/config/in use.ini", busy, true));
+        assert(calls == 3 && waits == 2);
+        assert(!send("sd:/switch/daybreak.nro", busy, true));
+        const auto serialized = SerializeContentsPolicy(*locks);
+        assert(serialized.find("L 20261216_222252 atmosphere/config/in use.ini\n") != std::string::npos);
+        assert(mm_parse_contents_policy(restored.get(), serialized.data(), serialized.size()));
+        assert(SerializeContentsPolicy(*restored) == serialized);
+        assert(!mm_parse_contents_policy(restored.get(), serialized.data(), serialized.size()-1));
+        const std::string invalid = MM_CONTENTS_PROTECTION_MARKER "\nL 20261216_222252 atmosphere/config/test\nP atmosphere/config\nEND\n";
+        assert(!mm_parse_contents_policy(restored.get(), invalid.data(), invalid.size()));
+        const std::string badstamp = MM_CONTENTS_PROTECTION_MARKER "\nL 20261216_2222/2 atmosphere/config/test\nEND\n";
+        assert(!mm_parse_contents_policy(restored.get(), badstamp.data(), badstamp.size()));
+        std::cout << "Temporary and persistent locks, no-overwrite and queued backup handoff passed.\n";
+    }
     if (argc > 1) {
         std::ifstream file(argv[1]);
         const std::string live((std::istreambuf_iterator<char>(file)), {});

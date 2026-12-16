@@ -78,7 +78,7 @@ auto AddStagedFiles(fs::FsNativeSd& fs, const fs::FsPath& staging, const std::st
 constexpr Result Result_ExclusionsUnavailable = 0x66A;
 constexpr Result Result_ExclusionsInvalid = 0x66B;
 
-auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) -> Result;
+auto BackupExistingFolders(ProgressBox* pbox, mm_contents_policy& policy, std::string& error) -> Result;
 
 auto FetchGithubExclusions(ProgressBox* pbox, mm_contents_policy& policy, std::string& error) -> Result {
     pbox->NewTransfer("Checking GitHub exclusion list...");
@@ -215,7 +215,9 @@ auto PrepareProtectedInstaller(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::
     // Backup and the rebooted payload receive exactly the same fresh snapshot.
     if (App::GetBackupEnabled()) {
         error = "Backup failed. Check the SD card and free space. No installation files were removed.";
-        R_TRY(BackupExistingFolders(pbox, *policy));
+        R_TRY(BackupExistingFolders(pbox, *policy, error));
+        if (policy->deferred_size)
+            pbox->NewTransfer("Finishing locked file backups after restart...");
         R_TRY(fs.Commit());
         error.clear();
     }
@@ -223,10 +225,15 @@ auto PrepareProtectedInstaller(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::
     const auto text = SerializeContentsPolicy(*policy);
     R_TRY(fs.write_entire_file(MM_CONTENTS_POLICY_PATH,
         std::span<const u8>(reinterpret_cast<const u8*>(text.data()), text.size())));
-    return fs.Commit();
+    R_TRY(fs.Commit());
+    std::vector<u8> saved;
+    R_TRY(fs.read_entire_file(MM_CONTENTS_POLICY_PATH, saved));
+    R_UNLESS(saved.size() == text.size() && !std::memcmp(saved.data(), text.data(), text.size()), 0x669);
+    return 0;
 }
 
 std::string InstallerPreparationError(Result rc, const std::string& error) {
+    if (rc == FsError_TargetLocked && error.empty()) return "The SD card is busy. Close other apps and try again. Installation has not started.";
     if (rc == 0x668) return "The installer payload changed after startup. Reopen the latest MM HATS INSTALLER to repair it automatically.";
     if (rc == Result_ExclusionsUnavailable) return error + "\nInstallation has not started. Details: /hats-install.log";
     if (rc == Result_ExclusionsInvalid) return "The GitHub exclusion list is invalid or exceeds supported limits. Installation has not started.";
@@ -269,21 +276,23 @@ auto HasCachedZip() -> bool {
     return false;
 }
 
-auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsPath& src, const fs::FsPath& dst, const mm_contents_policy& policy) -> Result {
+auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsPath& src, const fs::FsPath& dst, mm_contents_policy& policy,
+        const char* timestamp, std::string& error) -> Result {
     if (mm_is_protected_install_path(&policy, src.s, true)) {
         hats_log_write("hats: skipping protected game/mod/port folder in backup: %s\n", src.s);
         return 0;
     }
-    // Create destination directory
+    error = "Could not create the backup folder " + std::string(dst.s) + ". No installation files were removed.";
     R_TRY(fs.CreateDirectory(dst));
 
-    // Open source directory
+    error = "Could not read the backup source " + std::string(src.s) + ". No installation files were removed.";
     fs::Dir dir;
     R_TRY(fs.OpenDirectory(src, FsDirOpenMode_ReadDirs | FsDirOpenMode_ReadFiles, &dir));
 
     // Read all entries
     std::vector<FsDirectoryEntry> entries;
     R_TRY(dir.ReadAll(entries));
+    dir.Close();
 
     // Copy each entry
     for (const auto& entry : entries) {
@@ -301,15 +310,29 @@ auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsP
 
         if (entry.type == FsDirEntryType_Dir) {
             // Recursively copy subdirectory
-            Result rc = CopyDirectoryRecursive(pbox, fs, src_path, dst_path, policy);
+            Result rc = CopyDirectoryRecursive(pbox, fs, src_path, dst_path, policy, timestamp, error);
             if (R_FAILED(rc)) {
                 hats_log_write("hats: warning - failed to copy directory %s: 0x%X\n", static_cast<const char*>(src_path), rc);
                 return rc;
             }
         } else if (entry.type == FsDirEntryType_File) {
-            // Copy file
-            Result rc = pbox->CopyFile(&fs, src_path, dst_path, true); // single threaded for SD to SD
+            const auto before = policy.deferred_size;
+            const Result rc = CopyOrDeferBackup(policy, timestamp, src_path.s, FsError_TargetLocked,
+                [&]() -> Result {
+                    R_TRY(pbox->ShouldExitResult());
+                    return pbox->CopyFile(&fs, src_path, dst_path, true);
+                },
+                [&]() {
+                    FsDirEntryType type{};
+                    return fs.GetEntryType(dst_path, &type) == FsError_PathNotFound;
+                },
+                [] { svcSleepThread(100'000'000); });
+            if (policy.deferred_size != before)
+                hats_log_write("hats: locked file scheduled before cleanup: %s\n", src_path.s);
             if (R_FAILED(rc)) {
+                error = (rc == FsError_TargetLocked ? "File in use during backup: " : "Backup failed for: ")
+                    + std::string(src_path.s) + "\nNo installation files were removed.";
+
                 hats_log_write("hats: warning - failed to copy file %s: 0x%X\n", static_cast<const char*>(src_path), rc);
                 return rc;
             }
@@ -319,7 +342,7 @@ auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsP
     return 0;
 }
 
-auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) -> Result {
+auto BackupExistingFolders(ProgressBox* pbox, mm_contents_policy& policy, std::string& error) -> Result {
     fs::FsNativeSd fs;
     R_TRY(fs.GetFsOpenResult());
 
@@ -335,7 +358,8 @@ auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) 
     // Create backup directory with timestamp
     time_t now = time(nullptr);
     char timestamp[32];
-    strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", localtime(&now));
+    const auto local = localtime(&now);
+    R_UNLESS(local && strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", local) == MM_BACKUP_STAMP, 0x669);
 
     // Create /sdbackup directory if it doesn't exist
     const Result mk = fs.CreateDirectoryRecursively(BACKUP_PATH);
@@ -346,6 +370,7 @@ auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) 
         const auto& folder = folders_to_backup[i];
         hats_log_write("hats: processing folder %zu: %s\n", i, static_cast<const char*>(folder));
 
+        error = "Could not check " + std::string(folder.s) + " for backup. No installation files were removed.";
         FsDirEntryType type{};
         const Result stat = fs.GetEntryType(folder, &type);
         if (stat == FsError_PathNotFound) {
@@ -364,14 +389,15 @@ auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) 
         // Never discard an earlier backup on a timestamp collision.
         R_TRY(pbox->ShouldExitResult());
         pbox->NewTransfer("Backing up " + std::string(folder.s));
-        const Result rc = CopyDirectoryRecursive(pbox, fs, folder, backup_path, policy);
+        const Result rc = CopyDirectoryRecursive(pbox, fs, folder, backup_path, policy, timestamp, error);
         if (R_FAILED(rc)) {
             hats_log_write("hats: backup failed for %s: 0x%X\n", static_cast<const char*>(folder), rc);
             return rc;
         }
     }
 
-    hats_log_write("hats: backup completed\n");
+    error = "Could not save the backup to the SD card. No installation files were removed.";
+    hats_log_write("hats: live backup complete, pending backup list size: %u bytes\n", policy.deferred_size);
     return 0;
 }
 

@@ -125,9 +125,10 @@ static char *combine_paths(const char *base, const char *add) {
     return result;
 }
 
+static int copy_verified(const char *src, const char *dst, int backup);
+
 // Copy a single file with logging
 int file_copy(const char *src, const char *dst) {
-    FIL fin, fout;
     FILINFO fno;
     int res;
 
@@ -150,6 +151,45 @@ int file_copy(const char *src, const char *dst) {
         if (res != FR_NO_FILE && res != FR_NO_PATH) return res;
     }
 
+    return copy_verified(src, dst, 0);
+}
+
+unsigned pending_backups(void) {
+    return contents_policy ? contents_policy->deferred_size : 0;
+}
+
+int finish_locked_backups(const char **failed_path) {
+    if (!contents_policy) return FR_INVALID_PARAMETER;
+    for (unsigned pos = 0; pos < contents_policy->deferred_size;) {
+        const char *row = contents_policy->deferred + pos;
+        const char *file = row + MM_BACKUP_STAMP + 1;
+        *failed_path = file;
+        const char *slash = strchr(file, '/');
+        if (!slash || mm_is_protected_install_path(contents_policy, file, false)) return FR_INVALID_PARAMETER;
+        // Compose the path in the same timestamped directory the NRO
+        // created. The backup path is never supplied by the user or pack.
+        char src[MM_MAX_PRESERVE_PATH_LENGTH + 8];
+        char dst[MM_MAX_PRESERVE_PATH_LENGTH + 40];
+        const size_t root = (size_t)(slash - file);
+        const size_t prefix = sizeof("sd:/sdbackup/") - 1;
+        s_printf(src, "sd:/%s", file);
+        memcpy(dst, "sd:/sdbackup/", prefix);
+        memcpy(dst + prefix, file, root);
+        dst[prefix + root] = '_';
+        memcpy(dst + prefix + root + 1, row, MM_BACKUP_STAMP);
+        memcpy(dst + prefix + root + 1 + MM_BACKUP_STAMP, slash, strlen(slash) + 1);
+        const int rc = copy_verified(src, dst, 1);
+        if (rc != FR_OK) return rc;
+        pos += (unsigned)strlen(row) + 1;
+    }
+    *failed_path = NULL;
+    return FR_OK;
+}
+
+static int copy_verified(const char *src, const char *dst, int backup) {
+    FIL fin, fout;
+    FILINFO fno;
+    int res;
     log_write("COPY: %s -> %s\n", src, dst);
 
     res = f_open(&fin, src, FA_READ | FA_OPEN_EXISTING);
@@ -165,7 +205,7 @@ int file_copy(const char *src, const char *dst) {
 
     u8 *buf = malloc(FS_BUFFER_SIZE);
     if (!buf) { f_close(&fin); return FR_NOT_ENOUGH_CORE; }
-    res = f_open(&fout, dst, FA_WRITE | FA_CREATE_ALWAYS);
+    res = f_open(&fout, dst, FA_WRITE | (backup ? FA_CREATE_NEW : FA_CREATE_ALWAYS));
     if (res != FR_OK) {
         f_close(&fin);
         free(buf);

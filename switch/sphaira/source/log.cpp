@@ -115,7 +115,7 @@ void log_write_arg(const char* s, va_list* v) {
 
 // HATS-specific logging to sd:/hats-install.log (same as HATS payload)
 void hats_log_write(const char* s, ...) {
-    constexpr const char* hats_logpath = "sd:/hats-install.log";
+    constexpr const char* hats_logpath = "sdmc:/hats-install.log";
 
     std::va_list v{};
     va_start(v, s);

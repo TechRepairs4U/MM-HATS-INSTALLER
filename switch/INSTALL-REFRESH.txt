@@ -1,8 +1,15 @@
-MM HATS INSTALLER 2.1.11
+MM HATS INSTALLER 2.1.12
 
 Install the full NRO ZIP or the NSP, then close and reopen the application.
 The NRO includes the matching payload and repairs its companion files on startup.
 An old installer payload is rejected before starting an install.
+
+If the system is using a file during backup, the installer retries it. Eligible
+locked files from Atmosphere and switch are backed up and checked after reboot
+before cleanup starts. A locked bootloader file, an existing backup destination
+or an unverified copy still stops installation. The backup uses /sdbackup and
+the app writes diagnostics to /hats-install.log. The external Bluetooth pairing
+database is left on the card.
 
 Use Install option > Refresh Atmosphere (recommended) to remove stale
 Atmosphere patches and startup files. Overwrite only keeps old files.

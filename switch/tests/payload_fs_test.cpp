@@ -41,7 +41,8 @@ static void put(const std::string& s, const std::string& data) {
 extern "C" {
 int f_open(FIL* file, const char* name, u8 mode) {
     auto s = path(name);
-    if (mode & FA_CREATE_ALWAYS) {
+    if ((mode & FA_CREATE_NEW) && nodes.contains(s)) return FR_EXIST;
+    if (mode & (FA_CREATE_ALWAYS | FA_CREATE_NEW)) {
         if (!nodes.contains(parent(s))) return FR_NO_PATH;
         nodes[s] = {false, {}};
         modified.push_back(s);
@@ -381,6 +382,7 @@ int main() {
     const std::vector<std::string> keep{
         "atmosphere/usb_content/usb_map.bin", "atmosphere/usb_content/a/b/index",
         "atmosphere/usb_badges/icon", "atmosphere/usb_content-repair.pending",
+        "atmosphere/bluetooth_devices.db",
         "atmosphere/usb_content-recovery-1234/file", "atmosphere/config/usb_slot_preferences.bin",
         "atmosphere/logs/latest", "atmosphere/hosts/extra.txt",
         retired + "romfs/mine", module + "/cheats/user.txt"
@@ -402,6 +404,42 @@ int main() {
     assert(file_copy((staging+"atmosphere/package3").c_str(), "sd:/fail.bin") == FR_DISK_ERR);
     corrupt_write = "mismatch.bin";
     assert(file_copy((staging+"atmosphere/package3").c_str(), "sd:/mismatch.bin") == FR_DISK_ERR);
+    {
+        const char* failed = nullptr;
+        assert(!pending_backups() && finish_locked_backups(&failed) == FR_OK);
+        const std::string policy = "config/mm-tools/locks.txt";
+        const std::string stamp = "20261216_222252";
+        const std::string target = "sdbackup/atmosphere_" + stamp + "/config/in use.ini";
+        const std::string source = "atmosphere/config/in use.ini";
+        put(policy, MM_CONTENTS_PROTECTION_MARKER "\nL "+stamp+" "+source+
+            "\nL "+stamp+" switch/daybreak.nro\nEND\n");
+        put(source, "original bytes");
+        put("switch/daybreak.nro", std::string(1200000,'x'));
+        mkdirs("sdbackup/switch_"+stamp);
+        mkdirs(parent(target));
+        assert(load_contents_policy(policy.c_str()) == FR_OK);
+        assert(pending_backups());
+        assert(finish_locked_backups(&failed) == FR_OK && !failed);
+        assert(nodes.at(target).data == "original bytes");
+        assert(nodes.at("sdbackup/switch_"+stamp+"/daybreak.nro").data == nodes.at("switch/daybreak.nro").data);
+        put(source, "changed after backup");
+        assert(finish_locked_backups(&failed) == FR_EXIST && failed == source);
+        assert(nodes.at(target).data == "original bytes");
+        nodes.erase(target);
+        fail_sync = target;
+        assert(finish_locked_backups(&failed) == FR_DISK_ERR && failed == source);
+        assert(nodes.at(source).data == "changed after backup");
+        fail_sync.clear();
+        nodes.erase(target);
+        corrupt_write = target;
+        assert(finish_locked_backups(&failed) == FR_DISK_ERR && failed == source);
+        assert(nodes.at(source).data == "changed after backup");
+        nodes.erase(target);
+        nodes.erase(source);
+        assert(finish_locked_backups(&failed) == FR_NO_FILE && failed == source);
+        assert(!nodes.contains(target));
+        assert(nodes.at("atmosphere/usb_content/usb_map.bin").data == "existing");
+    }
     std::cout << "Payload copy/delete, HOC refresh, Android-only config and HOME Menu cleanup tests passed.\n";
     return 0;
 }

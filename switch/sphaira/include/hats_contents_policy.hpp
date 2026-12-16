@@ -120,6 +120,24 @@ inline bool CheckDeclaredServices(const mm_contents_policy& policy, yyjson_val* 
     return true;
 }
 
+// Retry only source locks. Errors after creating a destination, and errors
+// unrelated to locks, must stop the backup rather than scheduling a retry.
+template<class Copy, class DestinationMissing, class Wait>
+inline unsigned CopyOrDeferBackup(mm_contents_policy& policy, const char* timestamp,
+        const char* source, unsigned locked, Copy copy, DestinationMissing missing, Wait wait) {
+    for (int attempt = 0; ; ++attempt) {
+        const auto rc = copy();
+        if (rc != locked || !missing()) return rc;
+        if (attempt == 2) {
+            const char* path = mm_sd_relative_path(source);
+            // The Switch filesystem uses UTF-8. Queue only paths representable
+            // without ambiguity in the payload's FAT code page.
+            return mm_defer_backup(&policy, timestamp, path, std::strlen(path)) ? 0 : rc;
+        }
+        wait();
+    }
+}
+
 inline std::string SerializeContentsPolicy(const mm_contents_policy& policy) {
     std::string result = MM_CONTENTS_PROTECTION_MARKER "\n";
     for (unsigned i = 0; i < policy.count; ++i) {
@@ -138,6 +156,11 @@ inline std::string SerializeContentsPolicy(const mm_contents_policy& policy) {
         const char* path = policy.pack_paths + pos;
         result += "F "; result += path; result += '\n';
         pos += std::strlen(path) + 1;
+    }
+    for (unsigned pos = 0; pos < policy.deferred_size;) {
+        const char* row = policy.deferred + pos;
+        result += "L "; result += row; result += '\n';
+        pos += std::strlen(row) + 1;
     }
     result += "END\n";
     return result;
