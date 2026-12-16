@@ -69,6 +69,44 @@ Test("Known sysmodule updates while its mod data stays in place", () => Scenario
     var plan = new Installer().Install(s, d, b); Assert(plan.Sysmodules.Length == 1); Assert(File.ReadAllText(Path.Combine(d, Module, "exefs.nsp")) == "new module"); Assert(!File.Exists(Path.Combine(d, Module, "old-file")));
     foreach (var name in new[] { "romfs/game.dat", "romfs.bin", "exefs/main", "cheats/cheat.txt" }) { Assert(File.ReadAllText(Path.Combine(d, Module, name)) == "user"); Assert(!File.Exists(Path.Combine(b, Module, name))); }
 }));
+Test("MM preserves USB maps and retires obsolete service files only", () => Scenario((s, d, b) => {
+    const string old = "atmosphere/contents/0000000000534c56/";
+    var keep = new[] { "atmosphere/usb_content/deep/map", "atmosphere/usb_badges/icon", "atmosphere/usb_content-recovery-1/index",
+        "atmosphere/config/usb_slot_preferences.bin", "config/nexusmanager/data", "switch/ports/demo.nro", old + "romfs/user" };
+    foreach (var path in keep) { Write(d, path, "mine"); Write(s, path, "other"); }
+    Write(s, "atmosphere/usb_content/foreign");
+    Write(d, old + "exefs.nsp"); Write(d, old + "flags/boot2.flag");
+    new Installer().Install(s, d, b);
+    foreach (var path in keep) Assert(File.ReadAllText(Path.Combine(d, path)) == "mine");
+    Assert(!File.Exists(Path.Combine(d, "atmosphere/usb_content/foreign")));
+    foreach (var name in new[] { "flags/boot2.flag", "exefs.nsp" })
+        Assert(File.Exists(Path.Combine(b, old + name)) && !File.Exists(Path.Combine(d, old + name)));
+}));
+Test("Previous HATS manifest retires known modules only", () => Scenario((s, d, b) => {
+    Write(d, "manifest.json", """{"components":{"test":{"files":["atmosphere/contents/010000000000bd00/exefs.nsp","atmosphere/contents/010000000000bd00/flags/boot2.flag","atmosphere/contents/0100123412340000/exefs.nsp","atmosphere/contents/0100123412340000/flags/boot2.flag"]}}}""");
+    Write(d, Module + "/flags/boot2.flag");
+    Write(d, Module + "/cheats/mine");
+    Write(d, "atmosphere/contents/0100123412340000/flags/boot2.flag");
+    new Installer().Install(s, d, b);
+    Assert(!File.Exists(Path.Combine(d, Module + "/flags/boot2.flag")));
+    Assert(File.Exists(Path.Combine(d, Module + "/cheats/mine")));
+    Assert(File.Exists(Path.Combine(d, "atmosphere/contents/0100123412340000/flags/boot2.flag")));
+}));
+Test("Fill missing MM assets without reverting the installed tool", () => Scenario((s, d, b) => {
+    Write(d, "config/mm-tools/config.ini", "current");
+    Write(s, "config/mm-tools/config.ini", "older");
+    Write(s, "config/mm-tools/icons/new.rgba", "new");
+    new Installer().Install(s, d, b);
+    Assert(File.ReadAllText(Path.Combine(d, "config/mm-tools/config.ini")) == "current");
+    Assert(File.ReadAllText(Path.Combine(d, "config/mm-tools/icons/new.rgba")) == "new");
+}));
+Test("Incomplete declared service cannot start an upgrade", () => Scenario((s, d, b) => {
+    Write(s, "bootloader/hekate_ipl.ini");
+    Write(s, "manifest.json", """{"components":{"Example":{"files":["atmosphere/contents/420000000000000b/exefs.nsp"]}}}""");
+    Write(d, "atmosphere/package3", "old");
+    Throws(() => new Installer().Install(s, d, b));
+    Assert(File.ReadAllText(Path.Combine(d, "atmosphere/package3")) == "old");
+}));
 Test("Known module absent from pack stays untouched", () => Scenario((s, d, b) => { Write(d, Module + "/exefs.nsp"); var p = InstallPolicy.Plan(s, d); Assert(!p.Replace.Any(x => x.StartsWith(Module))); }));
 Test("Incoming pack sysmodule installs without a stale catalogue", () => Scenario((s, d, b) => { Write(s, "atmosphere/contents/0100123456789000/exefs.nsp"); Assert(InstallPolicy.Plan(s, d).Copy.Any(p => p.Contains("0100123456789000"))); }));
 Test("Recognised matching switch utility updates pack settings and keeps unrelated saves", () => Scenario((s, d, b) => {

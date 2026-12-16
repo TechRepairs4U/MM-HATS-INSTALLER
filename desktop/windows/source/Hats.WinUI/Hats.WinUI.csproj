@@ -20,7 +20,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app_icon.ico</ApplicationIcon>
     <AssemblyName>Magic-Monkei-HATS-Installer.x64</AssemblyName>
-    <Version>2.1.9</Version>
+    <Version>2.1.10</Version>
     <Title>Magic Monkei HATS Installer</Title>
     <Description>Magic Monkei HATS Installer</Description>
     <Company>Magic Monkei</Company>

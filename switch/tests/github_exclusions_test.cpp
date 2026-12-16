@@ -7,6 +7,18 @@
 using namespace sphaira::ui::menu::hats;
 
 int main(int argc, char** argv) {
+    {
+        auto previous = std::make_unique<mm_contents_policy>();
+        const std::string manifest = R"({"components":{"test":{"files":["atmosphere/contents/4200000000003103/exefs.nsp","atmosphere/contents/4200000000003103/flags/boot2.flag","atmosphere/contents/0100123412340000/exefs.nsp","atmosphere/contents/0100123412340000/flags/boot2.flag"]}}})";
+        auto* doc = yyjson_read(manifest.data(), manifest.size(), 0);
+        assert(doc);
+        AddPreviousServices(*previous, yyjson_doc_get_root(doc));
+        assert(previous->count == 1 && !strcmp(previous->ids[0], "4200000000003103"));
+        std::string error;
+        assert(!CheckDeclaredServices(*previous, yyjson_doc_get_root(doc), [](const std::string& p){ return !p.ends_with("boot2.flag"); },error));
+        assert(CheckDeclaredServices(*previous, yyjson_doc_get_root(doc), [](const std::string&){ return true; },error));
+        yyjson_doc_free(doc);
+    }
     auto policy = std::make_unique<mm_contents_policy>();
     assert(mm_policy_pack_file(policy.get(), "switch/.overlays/horizon-oc-overlay.ovl", strlen("switch/.overlays/horizon-oc-overlay.ovl")));
     assert(mm_is_pack_file(policy.get(), "SD:/SWITCH/.OVERLAYS", true));

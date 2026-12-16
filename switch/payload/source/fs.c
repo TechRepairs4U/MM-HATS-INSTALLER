@@ -158,23 +158,19 @@ int file_copy(const char *src, const char *dst) {
         return res;
     }
 
-    f_stat(src, &fno);
+    res = f_stat(src, &fno);
+    if (res != FR_OK) { f_close(&fin); return res; }
     u64 file_size = f_size(&fin);
     log_write("  Size: %d bytes\n", (u32)file_size);
 
+    u8 *buf = malloc(FS_BUFFER_SIZE);
+    if (!buf) { f_close(&fin); return FR_NOT_ENOUGH_CORE; }
     res = f_open(&fout, dst, FA_WRITE | FA_CREATE_ALWAYS);
     if (res != FR_OK) {
         f_close(&fin);
+        free(buf);
         log_write("  ERROR open dst: %s\n", fs_error_str(res));
         return res;
-    }
-
-    u8 *buf = malloc(FS_BUFFER_SIZE);
-    if (!buf) {
-        f_close(&fin);
-        f_close(&fout);
-        log_write("  ERROR: Out of memory for buffer\n");
-        return FR_NOT_ENOUGH_CORE;
     }
 
     u64 remaining = file_size;
@@ -208,12 +204,31 @@ int file_copy(const char *src, const char *dst) {
         remaining -= to_copy;
     }
 
+    if (res == FR_OK) res = f_sync(&fout);
+    const int closed_in = f_close(&fin);
+    const int closed_out = f_close(&fout);
+    if (res == FR_OK) res = closed_out;
+    if (res == FR_OK) res = closed_in;
+    // Compare against the staged file after flushing, including zero-byte flags.
+    if (res == FR_OK && (res = f_open(&fout, dst, FA_READ | FA_OPEN_EXISTING)) == FR_OK) {
+        if (f_size(&fout) != file_size) res = FR_DISK_ERR;
+        if (res == FR_OK && (res = f_open(&fin, src, FA_READ | FA_OPEN_EXISTING)) == FR_OK) {
+            remaining = file_size;
+            while (res == FR_OK && remaining) {
+                const UINT chunk = remaining > FS_BUFFER_SIZE/2 ? FS_BUFFER_SIZE/2 : (UINT)remaining;
+                res = f_read(&fin, buf, chunk, &br);
+                if (res == FR_OK) res = f_read(&fout, buf + FS_BUFFER_SIZE/2, chunk, &bw);
+                if (res == FR_OK && (br != chunk || bw != chunk || memcmp(buf, buf + FS_BUFFER_SIZE/2, chunk)))
+                    res = FR_DISK_ERR;
+                remaining -= chunk;
+            }
+            if (f_close(&fin) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
+        }
+        if (f_close(&fout) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
+    }
     free(buf);
-    f_close(&fin);
-    f_close(&fout);
-
     if (res == FR_OK) {
-        f_chmod(dst, fno.fattrib, 0x3A);
+        res = f_chmod(dst, fno.fattrib, 0x3A);
         log_write("  OK\n");
     }
 
@@ -236,9 +251,8 @@ int folder_delete(const char *path) {
 
     log_write("DELETE: %s\n", path);
 
-    res = f_opendir(&dir, path);
-    if (res != FR_OK) {
-        // Maybe it's a file, try to delete it
+    bool kept = false;
+    if (!(fno.fattrib & AM_DIR)) {
         log_write("  Not a dir, trying as file...\n");
         res = f_unlink(path);
         if (res != FR_OK) {
@@ -249,6 +263,8 @@ int folder_delete(const char *path) {
         return res;
     }
 
+    res = f_opendir(&dir, path);
+    if (res != FR_OK) return res;
     int file_count = 0;
     int dir_count = 0;
 
@@ -267,10 +283,17 @@ int folder_delete(const char *path) {
         }
 
         if (mm_is_protected_install_path(contents_policy, full_path, fno.fattrib & AM_DIR)) {
+            kept = true;
             log_write("PRESERVE: %s\n", full_path);
         } else if (fno.fattrib & AM_DIR) {
             dir_count++;
             res = folder_delete(full_path);
+            if (res == FR_OK && !kept) {
+                FILINFO existing;
+                int stat = f_stat(full_path, &existing);
+                if (stat == FR_OK) kept = true;
+                else if (stat != FR_NO_FILE && stat != FR_NO_PATH) res = stat;
+            }
         } else {
             file_count++;
             log_write("  DEL: %s\n", fno.fname);
@@ -284,9 +307,9 @@ int folder_delete(const char *path) {
         if (res != FR_OK) break;
     }
 
-    f_closedir(&dir);
-
-    if ((res == FR_OK || res == FR_NO_FILE) && mm_keep_install_parent(contents_policy, path)) {
+    if (f_closedir(&dir) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
+    if (res != FR_OK) return res;
+    if (kept || mm_keep_install_parent(contents_policy, path)) {
         // Keep shared directories that may still contain protected user data.
         return FR_OK;
     }
@@ -324,12 +347,17 @@ int folder_copy(const char *src, const char *dst) {
     if (!dst_path) {
         return FR_NOT_ENOUGH_CORE;
     }
-    if (mm_is_home_menu_theme(dst_path) || mm_is_excluded_path(contents_policy, dst_path)) {
+    // Never let a pack create a second staging tree inside the running install.
+    if (mm_path_is_within(dst_path, "config/mm-tools/hats-staging") ||
+        mm_is_home_menu_theme(dst_path) || mm_is_excluded_path(contents_policy, dst_path)) {
         log_write("EXCLUDE: %s\n", dst_path);
         free(dst_path);
         return FR_OK;
     }
-    if (mm_is_protected_install_path(contents_policy, dst_path, true)) {
+    // The running installer always has config/mm-tools. Merge missing
+    // resources at file level instead of dropping the entire subtree.
+    if (!mm_path_is_within(dst_path, "config/mm-tools") &&
+        mm_is_protected_install_path(contents_policy, dst_path, true)) {
         FILINFO existing;
         const int exists = f_stat(dst_path, &existing);
         if (exists == FR_OK) {
@@ -399,7 +427,7 @@ int folder_copy(const char *src, const char *dst) {
         if (res != FR_OK) break;
     }
 
-    f_closedir(&dir);
+    if (f_closedir(&dir) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
 
     // Copy folder attributes
     if (res == FR_OK) {

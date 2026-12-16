@@ -17,7 +17,7 @@ struct FileHandle { std::string path; size_t offset = 0; };
 struct DirHandle { std::vector<std::string> children; size_t index = 0; };
 static std::map<std::string, Node> nodes;
 static std::vector<std::string> traversed, modified;
-static std::string fail_stat;
+static std::string fail_stat, fail_sync, corrupt_write;
 
 static std::string path(const char* value) {
     std::string s = mm_sd_relative_path(value);
@@ -69,7 +69,12 @@ int f_write(FIL* file, const void* buffer, UINT length, UINT* written) {
     *written = length;
     return FR_OK;
 }
-int f_sync(FIL*) { return FR_OK; }
+int f_sync(FIL* file) {
+    auto p = static_cast<FileHandle*>(file->handle)->path;
+    if (p == fail_sync) return FR_DISK_ERR;
+    if (p == corrupt_write && !nodes.at(p).data.empty()) nodes.at(p).data[0] ^= 1;
+    return FR_OK;
+}
 int f_stat(const char* name, FILINFO* info) {
     const auto s = path(name);
     if (s == fail_stat) return FR_DISK_ERR;
@@ -242,8 +247,12 @@ int main() {
         put(path, "current installer file");
         put(staging + path, "old pack file");
     }
+    put(staging + "config/mm-tools/icons/missing.rgba", "new asset");
+    put(staging + "config/mm-tools/hats-staging/foreign", "ignore");
     assert(folder_delete("sd:/config") == FR_OK);
     assert(folder_copy((staging + "config").c_str(), "sd:/") == FR_OK);
+    assert(nodes.at("config/mm-tools/icons/missing.rgba").data == "new asset");
+    assert(!nodes.contains(staging + "foreign"));
     assert(folder_copy((staging + "switch").c_str(), "sd:/") == FR_OK);
     for (const auto path : {"switch/mm-tools/hats-installer.bin", "switch/mm-tools/mm-tools.nro",
         "config/mm-tools/background.rgba", "config/mm-tools/config.ini"})
@@ -366,5 +375,33 @@ int main() {
     // A pack cannot recreate temporary launch backups after they were retired.
     put(staging + "payload.bak", "old payload");
     assert(file_copy((staging + "payload.bak").c_str(), "payload.bak") == FR_OK && !nodes.contains("payload.bak"));
+    // Real firmware and old archives can both contain library paths. Guard
+    // them even if the remote list is empty, including recovery directories.
+    const std::string retired = "atmosphere/contents/0000000000534c56/";
+    const std::vector<std::string> keep{
+        "atmosphere/usb_content/usb_map.bin", "atmosphere/usb_content/a/b/index",
+        "atmosphere/usb_badges/icon", "atmosphere/usb_content-repair.pending",
+        "atmosphere/usb_content-recovery-1234/file", "atmosphere/config/usb_slot_preferences.bin",
+        "atmosphere/logs/latest", "atmosphere/hosts/extra.txt",
+        retired + "romfs/mine", module + "/cheats/user.txt"
+    };
+    assert(mm_card_data("SDMC:\\AtMoSpHeRe\\USB_content\\game"));
+    assert(!mm_card_data("atmosphere/usb_contentloader.ini"));
+    put(retired + "exefs.nsp", "old"); put(retired + "flags/boot2.flag", "");
+    for (const auto& name : keep) { put(name,"existing"); put(staging+name,"foreign"); }
+    put(staging + "atmosphere/usb_content/foreign", "ignore");
+    put(staging + module + "/flags/boot2.flag", "");
+    assert(folder_delete("sd:/atmosphere") == FR_OK);
+    assert(!nodes.contains(retired + "exefs.nsp") && !nodes.contains(retired + "flags/boot2.flag"));
+    assert(folder_copy(("sd:/" + staging + "atmosphere").c_str(), "sd:/") == FR_OK);
+    assert(!nodes.contains("atmosphere/usb_content/foreign"));
+    assert(nodes.contains(module + "/flags/boot2.flag"));
+    for (const auto& name : keep) assert(nodes.at(name).data == "existing");
+    put(staging + "atmosphere/package3", "test data");
+    fail_sync = "fail.bin";
+    assert(file_copy((staging+"atmosphere/package3").c_str(), "sd:/fail.bin") == FR_DISK_ERR);
+    corrupt_write = "mismatch.bin";
+    assert(file_copy((staging+"atmosphere/package3").c_str(), "sd:/mismatch.bin") == FR_DISK_ERR);
     std::cout << "Payload copy/delete, HOC refresh, Android-only config and HOME Menu cleanup tests passed.\n";
+    return 0;
 }

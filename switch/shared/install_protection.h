@@ -5,7 +5,7 @@
 #include "managed_switch_apps.h"
 
 /* Shared by the NRO backup and bare-metal installer. No platform dependencies. */
-#define MM_CONTENTS_PROTECTION_MARKER "MM pack refresh v4"
+#define MM_CONTENTS_PROTECTION_MARKER "MM pack refresh v5"
 #define MM_CONTENTS_POLICY_PATH "/config/mm-tools/managed-sysmodules.txt"
 #define MM_MAX_EXTRA_SYSMODULES 64
 #define MM_MAX_PRESERVE_PATHS 1024
@@ -141,7 +141,31 @@ static inline int mm_is_home_menu_theme(const char* path) {
     return mm_path_is_within(path, "atmosphere/contents/0100000000001000");
 }
 
+// These paths belong to the console or its game library, regardless of
+// whether the online exclusion list mentions them. Also reject incoming copies.
+static inline int mm_card_data(const char* path) {
+    static const char* const paths[] = {
+        "nintendo", "emummc", "sdbackup", "backup", "backups", "games", "usb_content",
+        "switch/games", "switch/ports", "config/nx-fancontrol", "config/nexusmanager",
+        "config/nexus-manager", "atmosphere/usb_content", "atmosphere/usb_badges",
+        "atmosphere/config/usb_slot_preferences.bin", "atmosphere/automatic_backups",
+        "atmosphere/crash_reports", "atmosphere/erpt_reports", "atmosphere/fatal_reports",
+        "atmosphere/dumps", "atmosphere/logs"
+    };
+    for (size_t i = 0; i < sizeof(paths)/sizeof(paths[0]); ++i)
+        if (mm_path_is_within(path, paths[i])) return 1;
+    static const char* const prefixes[] = {"atmosphere/usb_content-", "atmosphere/usb_map"};
+    for (size_t i = 0; i < sizeof(prefixes)/sizeof(prefixes[0]); ++i) {
+        const char* p = mm_sd_relative_path(path);
+        const char* prefix = prefixes[i];
+        while (*prefix && *p && (*p == '\\' ? '/' : mm_path_lower(*p)) == *prefix) { ++p; ++prefix; }
+        if (!*prefix) return 1;
+    }
+    return 0;
+}
+
 static inline int mm_is_excluded_path(const mm_contents_policy* policy, const char* path) {
+    if (mm_card_data(path)) return 1;
     if (policy) for (unsigned pos = 0; pos < policy->preserve_size;) {
         const char* excluded = policy->preserve_paths + pos;
         if (mm_path_is_within(path, excluded)) return 1;
@@ -211,7 +235,19 @@ static inline int mm_is_protected_contents(const mm_contents_policy* policy, con
     if (!mm_path_is_within(path, "atmosphere/contents") ||
         mm_path_is_root(path, "atmosphere/contents")) return 0;
     char id[17];
-    return !mm_contents_title_id(path, id) || !mm_is_managed_sysmodule(policy, id);
+    if (!mm_contents_title_id(path, id)) return 1;
+    const char* child = mm_sd_relative_path(path) + strlen("atmosphere/contents/") + 16;
+    while (*child == '/' || *child == '\\') ++child;
+    if (!mm_is_managed_sysmodule(policy, id)) {
+        // Retired services on old cards might not have a manifest at all.
+        if (strcmp(id, "0000000000534c56") && strcmp(id, "4200000000000010") &&
+            strcmp(id, "420000004e585250") && strcmp(id, "4200000000484d59")) return 1;
+        return *child && !mm_path_is_root(child, "flags") && !mm_path_is_root(child, "flags/boot2.flag") &&
+            !mm_path_is_root(child, "exefs.nsp") && !mm_path_is_root(child, "toolbox.json") &&
+            !mm_path_is_root(child, "mitm.lst");
+    }
+    return mm_path_is_within(child, "romfs") || mm_path_is_within(child, "romfs.bin") ||
+           mm_path_is_within(child, "exefs") || mm_path_is_within(child, "cheats");
 }
 
 static inline int mm_keep_contents_parent(const char* path) {
@@ -242,6 +278,11 @@ static inline int mm_is_protected_install_path(const mm_contents_policy* policy,
     // The old HOME Menu theme must be backed up and removed on every update.
     if (mm_is_home_menu_theme(path)) return 0;
     if (mm_is_android_config(path)) return 1;
+    // Only the three hosts files supplied by these packs are managed.
+    if (mm_path_is_within(path, "atmosphere/hosts") && !mm_path_is_root(path, "atmosphere/hosts") &&
+        !mm_path_is_root(path, "atmosphere/hosts/default.txt") &&
+        !mm_path_is_root(path, "atmosphere/hosts/sysmmc.txt") &&
+        !mm_path_is_root(path, "atmosphere/hosts/emummc.txt")) return 1;
     // The running installer owns its versioned files. A HATS pack must never
     // downgrade them. The staging tree is temporary input, not installed data.
     return mm_path_is_within(path, "switch/mm-tools") ||

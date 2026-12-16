@@ -45,15 +45,11 @@ void from_json(const fs::FsPath& path, std::vector<ReleaseEntry>& entries) {
 
 constexpr const char* BACKUP_PATH = "/sdbackup";
 
-void LoadContentsPolicy(const fs::FsPath& staging_path, mm_contents_policy& policy) {
-    // Installed and incoming manifests cover removed, existing and new modules.
-    const fs::FsPath manifests[] = {"/manifest.json", staging_path + "/manifest.json"};
-    for (const auto& path : manifests) {
-        auto* doc = yyjson_read_file(path.s, 0, nullptr, nullptr);
-        if (!doc) continue;
-        AddManifestSysmodules(policy, yyjson_doc_get_root(doc));
-        yyjson_doc_free(doc);
-    }
+void LoadPreviousServices(mm_contents_policy& policy) {
+    auto* doc = yyjson_read_file("/manifest.json", 0, nullptr, nullptr);
+    if (!doc) return;
+    AddPreviousServices(policy, yyjson_doc_get_root(doc));
+    yyjson_doc_free(doc);
 }
 
 // Derive exact utility-file ownership from this selected pack. Unknown games
@@ -71,7 +67,8 @@ auto AddStagedFiles(fs::FsNativeSd& fs, const fs::FsPath& staging, const std::st
         else if (entry.type == FsDirEntryType_File) {
             if (mm_path_is_within(child.c_str(), "switch")) { R_UNLESS(mm_policy_pack_file(&policy, child.c_str(), child.size()), 0x66B); }
             char id[17];
-            if (mm_contents_title_id(child.c_str(), id) && !strcasecmp(entry.name, "exefs.nsp") && strcmp(id, "0100b00b51230000"))
+            if (child.size() == strlen("atmosphere/contents/0000000000000000/exefs.nsp") &&
+                mm_contents_title_id(child.c_str(), id) && !strcasecmp(entry.name, "exefs.nsp") && strcmp(id, "0100b00b51230000"))
                 { R_UNLESS(mm_policy_add(&policy, id), 0x66B); }
         }
     }
@@ -182,13 +179,46 @@ auto PrepareProtectedInstaller(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::
     R_UNLESS(core_size > 0, 0x669);
     core.Close();
     auto policy = std::make_unique<mm_contents_policy>();
-    LoadContentsPolicy(staging.c_str(), *policy);
+    LoadPreviousServices(*policy);
     R_TRY(AddStagedFiles(fs, staging.c_str(), "switch", *policy));
     if (fs.DirExists((staging + "/atmosphere/contents").c_str()))
         R_TRY(AddStagedFiles(fs, staging.c_str(), "atmosphere/contents", *policy));
     R_TRY(FetchGithubExclusions(pbox, *policy, error));
+    if (!policy->pack_count) {
+        error = "This pack has no Switch apps. Download it again. No files were removed.";
+        return 0x669;
+    }
+    for (auto path : {"atmosphere/package3", "bootloader/hekate_ipl.ini"}) {
+        error = std::string("Missing, empty or excluded boot file: ") + path + ". No files were removed.";
+        R_UNLESS(!mm_is_excluded_path(policy.get(), path), 0x669);
+        fs::File boot;
+        R_TRY(fs.OpenFile((staging + "/" + path).c_str(), FsOpenMode_Read, &boot));
+        s64 size = 0;
+        R_TRY(boot.GetSize(&size));
+        R_UNLESS(size > 0, 0x669);
+    }
+    const auto manifest = staging + "/manifest.json";
+    if (fs.FileExists(manifest.c_str())) {
+        error = "Cannot check the HATS pack manifest. Download the pack again. No files were removed.";
+        auto* doc = yyjson_read_file(manifest.c_str(), 0, nullptr, nullptr);
+        R_UNLESS(doc, 0x669);
+        ON_SCOPE_EXIT(yyjson_doc_free(doc));
+        auto exists = [&](const std::string& path) {
+            fs::File member;
+            if (R_FAILED(fs.OpenFile((staging + "/" + path).c_str(), FsOpenMode_Read, &member))) return false;
+            s64 length = 0;
+            return R_SUCCEEDED(member.GetSize(&length)) && (length > 0 || path.ends_with("/boot2.flag"));
+        };
+        R_UNLESS(CheckDeclaredServices(*policy, yyjson_doc_get_root(doc), exists, error), 0x669);
+    }
+    error.clear();
     // Backup and the rebooted payload receive exactly the same fresh snapshot.
-    if (App::GetBackupEnabled()) R_TRY(BackupExistingFolders(pbox, *policy));
+    if (App::GetBackupEnabled()) {
+        error = "Backup failed. Check the SD card and free space. No installation files were removed.";
+        R_TRY(BackupExistingFolders(pbox, *policy));
+        R_TRY(fs.Commit());
+        error.clear();
+    }
     R_TRY(pbox->ShouldExitResult());
     const auto text = SerializeContentsPolicy(*policy);
     R_TRY(fs.write_entire_file(MM_CONTENTS_POLICY_PATH,
@@ -201,6 +231,12 @@ std::string InstallerPreparationError(Result rc, const std::string& error) {
     if (rc == Result_ExclusionsUnavailable) return error + "\nInstallation has not started. Details: /hats-install.log";
     if (rc == Result_ExclusionsInvalid) return "The GitHub exclusion list is invalid or exceeds supported limits. Installation has not started.";
     return error.empty() ? "Failed to prepare the HATS installer" : error;
+}
+
+const char* LaunchSummary() {
+    if (App::GetApp()->m_installer_install_mode.Get() == "overwrite")
+        return "Overwrite only keeps old Atmosphere files. To clear old patches and services, go back and choose Refresh Atmosphere in Install option.\n\nContinue without cleanup?";
+    return "Install this HATS pack?\n\nOld Atmosphere patches, retired services and the HOME theme will be removed. USB game links, ports, game mods and Android settings are kept.";
 }
 
 auto HasCachedZip() -> bool {
@@ -251,9 +287,7 @@ auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsP
 
     // Copy each entry
     for (const auto& entry : entries) {
-        if (pbox->ShouldExit()) {
-            break;
-        }
+        R_TRY(pbox->ShouldExitResult());
 
         std::string name = entry.name;
         if (name == "." || name == "..") {
@@ -269,14 +303,14 @@ auto CopyDirectoryRecursive(ProgressBox* pbox, fs::FsNativeSd& fs, const fs::FsP
             // Recursively copy subdirectory
             Result rc = CopyDirectoryRecursive(pbox, fs, src_path, dst_path, policy);
             if (R_FAILED(rc)) {
-                hats_log_write("hats: warning - failed to copy directory %s: 0x%X, continuing...\n", static_cast<const char*>(src_path), rc);
+                hats_log_write("hats: warning - failed to copy directory %s: 0x%X\n", static_cast<const char*>(src_path), rc);
                 return rc;
             }
         } else if (entry.type == FsDirEntryType_File) {
             // Copy file
             Result rc = pbox->CopyFile(&fs, src_path, dst_path, true); // single threaded for SD to SD
             if (R_FAILED(rc)) {
-                hats_log_write("hats: warning - failed to copy file %s: 0x%X, continuing...\n", static_cast<const char*>(src_path), rc);
+                hats_log_write("hats: warning - failed to copy file %s: 0x%X\n", static_cast<const char*>(src_path), rc);
                 return rc;
             }
         }
@@ -304,45 +338,36 @@ auto BackupExistingFolders(ProgressBox* pbox, const mm_contents_policy& policy) 
     strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", localtime(&now));
 
     // Create /sdbackup directory if it doesn't exist
-    fs.CreateDirectoryRecursively(BACKUP_PATH);
+    const Result mk = fs.CreateDirectoryRecursively(BACKUP_PATH);
+    if (mk != FsError_PathAlreadyExists) R_TRY(mk);
 
     // Backup each folder
     for (size_t i = 0; i < sizeof(folders_to_backup) / sizeof(folders_to_backup[0]); i++) {
         const auto& folder = folders_to_backup[i];
         hats_log_write("hats: processing folder %zu: %s\n", i, static_cast<const char*>(folder));
 
-        if (!fs.DirExists(folder)) {
+        FsDirEntryType type{};
+        const Result stat = fs.GetEntryType(folder, &type);
+        if (stat == FsError_PathNotFound) {
             hats_log_write("hats: %s does not exist, skipping backup\n", static_cast<const char*>(folder));
             continue;
         }
 
+        R_TRY(stat);
+        R_UNLESS(type == FsDirEntryType_Dir, 0x669);
         // Create backup path: /sdbackup/atmosphere_20231217_143000
         std::string backup_folder = std::string(BACKUP_PATH) + folder.s + "_" + timestamp;
         fs::FsPath backup_path = backup_folder.c_str();
 
         hats_log_write("hats: backing up %s to %s\n", static_cast<const char*>(folder), static_cast<const char*>(backup_path));
 
-        // Clean up old backup if it exists
-        if (fs.DirExists(backup_path)) {
-            Result rc = fs.DeleteDirectoryRecursively(backup_path);
-            if (R_FAILED(rc)) {
-                hats_log_write("hats: warning - failed to delete old backup: 0x%X\n", rc);
-            }
-        }
-
-        // Copy the folder recursively
-        if (!pbox->ShouldExit()) {
-            pbox->NewTransfer("Backing up " + std::string(folder.s));
-            Result rc = CopyDirectoryRecursive(pbox, fs, folder, backup_path, policy);
-
-            if (R_FAILED(rc)) {
-                hats_log_write("hats: backup failed for %s: 0x%X\n", static_cast<const char*>(folder), rc);
-                // Don't return - continue to next folder
-            } else {
-                hats_log_write("hats: successfully backed up %s\n", static_cast<const char*>(folder));
-            }
-        } else {
-            hats_log_write("hats: backup cancelled for %s\n", static_cast<const char*>(folder));
+        // Never discard an earlier backup on a timestamp collision.
+        R_TRY(pbox->ShouldExitResult());
+        pbox->NewTransfer("Backing up " + std::string(folder.s));
+        const Result rc = CopyDirectoryRecursive(pbox, fs, folder, backup_path, policy);
+        if (R_FAILED(rc)) {
+            hats_log_write("hats: backup failed for %s: 0x%X\n", static_cast<const char*>(folder), rc);
+            return rc;
         }
     }
 
@@ -458,6 +483,7 @@ auto DownloadAndExtract(ProgressBox* pbox, const ReleaseEntry& release) -> Resul
     for (const auto& dir : staging_dirs) {
         bool exists = fs.DirExists(dir);
         hats_log_write("hats: %s exists: %s\n", static_cast<const char*>(dir), exists ? "yes" : "no");
+        R_UNLESS(exists, 0x669);
     }
 
     // Clean up or keep the downloaded zip based on config
@@ -780,7 +806,7 @@ void PackMenu::DownloadAndInstall() {
 
 void PackMenu::ShowLaunchDialog() {
     App::Push<OptionBox>(
-        "HATS Pack ready!\n\nNew pack files replace old versions. Only Android boot config is retained. The old HOME Menu theme is removed to prevent update crashes.\n\nLaunch HATS installer?",
+        LaunchSummary(),
         "Back"_i18n, "Launch"_i18n, 1, [](auto op_index) {
             if (!op_index || *op_index != 1) {
                 hats_log_write("hats: user chose not to launch installer\n");
@@ -1146,7 +1172,7 @@ void CacheManagerMenu::ReinstallFromCache() {
                         hats_log_write("hats: reinstall from cache complete\n");
                         // Show launch dialog similar to normal install
                         App::Push<OptionBox>(
-                            "HATS Pack ready!\n\nNew pack files replace old versions. Only Android boot config is retained. The old HOME Menu theme is removed to prevent update crashes.\n\nLaunch HATS installer?",
+                            LaunchSummary(),
                             "Back"_i18n, "Launch"_i18n, 1, [](auto op_index) {
                                 if (!op_index || *op_index != 1) {
                                     return;

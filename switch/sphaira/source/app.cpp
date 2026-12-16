@@ -2149,8 +2149,8 @@ void App::DisplayAdvancedOptions(bool left_side) {
 
     // Install option for HATS installer
     ui::SidebarEntryArray::Items install_mode_items;
-    install_mode_items.push_back("Overwrite Pack Files"_i18n);
-    install_mode_items.push_back("Replace Atmosphere"_i18n);
+    install_mode_items.push_back("Overwrite only (keeps old files)"_i18n);
+    install_mode_items.push_back("Refresh Atmosphere (recommended)"_i18n);
     install_mode_items.push_back("Replace Atmosphere+Bootloader"_i18n);
     install_mode_items.push_back("Replace Atmosphere+Bootloader+HATS Apps"_i18n);
 

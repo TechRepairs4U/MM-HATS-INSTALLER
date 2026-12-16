@@ -480,11 +480,12 @@ static int copy_staging_contents(void) {
         if (res != FR_OK || fno.fname[0] == 0) break;
         total++;
     }
-    f_closedir(&dir);
+    if (f_closedir(&dir) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
+    if (res != FR_OK) return res;
 
     if (total == 0) {
         gfx_printf("  No files to copy\n");
-        return FR_OK;
+        return FR_INVALID_PARAMETER;
     }
 
     // Save starting position for progress display
@@ -502,8 +503,8 @@ static int copy_staging_contents(void) {
         res = f_readdir(&dir, &fno);
         if (res != FR_OK || fno.fname[0] == 0) break;
 
-        char src_path[256];
-        char dst_path[256];
+        char src_path[sizeof(STAGING_PATH) + sizeof(fno.fname) + 1];
+        char dst_path[sizeof("sd:/") + sizeof(fno.fname)];
         s_printf(src_path, "%s/%s", STAGING_PATH, fno.fname);
         s_printf(dst_path, "sd:/%s", fno.fname);
 
@@ -521,6 +522,7 @@ static int copy_staging_contents(void) {
             // log_write("ERROR copying %s: %s\n", fno.fname, fs_error_str(res));
             set_color(COLOR_WHITE);
             total_errors++;
+            break;
         } else {
             copied++;
         }
@@ -533,7 +535,9 @@ static int copy_staging_contents(void) {
         }
     }
 
-    f_closedir(&dir);
+    if (f_closedir(&dir) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
+    if (res != FR_OK) return res;
+    if (copied != total) return FR_DISK_ERR;
 
     set_color(COLOR_GREEN);
     gfx_printf("\n  Done! %d/%d items copied\n", copied, total);
@@ -567,10 +571,17 @@ static void delete_existing_install_folders(void) {
             continue;
         }
 
-        if (file_exists(paths[i])) {
+        FILINFO info;
+        int status = f_stat(paths[i], &info);
+        if (status != FR_OK && status != FR_NO_FILE && status != FR_NO_PATH) {
+            print_result(labels[i], status);
+            return;
+        }
+        if (status == FR_OK) {
             gfx_printf("  Deleting %s...\n", labels[i]);
             int res = folder_delete(paths[i]);
             print_result(labels[i], res);
+            if (res != FR_OK) return;
         } else {
             set_color(COLOR_ORANGE);
             gfx_printf("  [SKIP] %s\n", labels[i]);
@@ -612,6 +623,13 @@ static void do_install(void) {
         print_result("Staged Atmosphere", FR_INVALID_PARAMETER);
         return;
     }
+
+    res = f_open(&core, STAGING_PATH "/bootloader/hekate_ipl.ini", FA_READ | FA_OPEN_EXISTING);
+    if (res == FR_OK) {
+        if (!f_size(&core)) res = FR_INVALID_PARAMETER;
+        if (f_close(&core) != FR_OK) res = FR_DISK_ERR;
+    }
+    if (res != FR_OK) { print_result("Staged boot settings", res); return; }
 
     // Remove the incompatible HOME Menu theme in every mode, including overwrite.
     if (file_exists("sd:/atmosphere/contents/0100000000001000")) {
@@ -776,7 +794,7 @@ void ipl_main(void) {
     // Logging disabled
     // log_close();
 
-    if (total_errors) {
+    if (total_errors || !pack_installed) {
         gfx_printf("Installation needs attention. Review errors above; files kept for recovery.\n");
         while (1) bpmp_halt();
     }

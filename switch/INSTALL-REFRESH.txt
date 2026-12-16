@@ -1,8 +1,18 @@
-MM HATS INSTALLER 2.1.10
+MM HATS INSTALLER 2.1.11
 
 Install the full NRO ZIP or the NSP, then close and reopen the application.
 The NRO includes the matching payload and repairs its companion files on startup.
 An old installer payload is rejected before starting an install.
+
+Use Install option > Refresh Atmosphere (recommended) to remove stale
+Atmosphere patches and startup files. Overwrite only keeps old files.
+Keep backups enabled. If a backup fails, the update stops before cleanup.
+The installer checks boot files and declared services, reads back each
+copied file and keeps staging files if copying fails.
+
+The MM and Nexus+MM packs preserve the USB library, maps, recovery folders,
+game mods, port exclusions and fan settings. The tool can fill in missing
+installer resources without rolling back installed settings.
 
 The selected HATS pack supplies the exact utility files to update. HOC overlays,
 new applications and their matching settings are no longer blocked by the old
@@ -10,8 +20,9 @@ static utility list. Unrelated games, saves and excluded paths remain protected.
 
 After a successful installation, the new pack's hekate_ipl.ini and other boot
 files stay installed. Temporary launch backups are discarded so reopening the
-installer cannot copy old Hekate files back. Only bootloader/ini/android.ini and
-the older bootloader/ini/00-android.ini configuration are retained in place.
+installer cannot copy old Hekate files back. If you choose to replace the
+bootloader, save custom entries first. The Android entries android.ini and
+00-android.ini in bootloader/ini are retained in place.
 
 The incompatible HOME Menu theme folder atmosphere/contents/0100000000001000
 is removed during HATS installation in every mode, including overwrite. The
