@@ -16,7 +16,8 @@ public static class InstallRefreshTests
             var pack = Path.Combine(root, "pack"); var card = Path.Combine(root, "card");
             Directory.CreateDirectory(card); Directory.CreateDirectory(Path.Combine(pack, "switch"));
             Write(pack, "atmosphere/package3", "new core"); Write(pack, "bootloader/hekate_ipl.ini", "new HOC boot config");
-            action(pack, card, Path.Combine(root, "backup"));
+            try { action(pack, card, Path.Combine(root, "backup")); }
+            finally { Directory.Delete(root, true); }
         }
         test("Fresh and existing cards install HOC and new utilities with all support files", () =>
         {
@@ -53,7 +54,7 @@ public static class InstallRefreshTests
             Assert(File.ReadAllText(Path.Combine(card, "atmosphere/contents/0100000000001001/romfs/keep")) == "neighbour", "Wrong title touched");
         }));
         var index = Array.IndexOf(args, "--refresh-pack");
-        if (index >= 0) test("Every current HATS pack file matches after fresh install and stale-file update", () =>
+        if (index >= 0) test("Eligible HATS files match and card diagnostics stay private on fresh install and update", () =>
         {
             var archive = args[index + 1];
             Scenario((_, card, backup) =>
@@ -62,13 +63,28 @@ public static class InstallRefreshTests
                 var pack = InstallPolicy.FindPack(unpacked);
                 var exclusionsIndex = Array.IndexOf(args, "--exclusions-file");
                 var excludes = exclusionsIndex >= 0 ? ExclusionService.Parse(File.ReadAllText(args[exclusionsIndex + 1])) : [];
+                // Older archives may include another console's logs and reports.
+                // Check both passes independently of the install plan's exclusion list.
+                string[] privateFolders = ["atmosphere/automatic_backups", "atmosphere/crash_reports",
+                    "atmosphere/erpt_reports", "atmosphere/fatal_reports", "atmosphere/dumps", "atmosphere/logs"];
                 for (int pass = 0; pass < 2; pass++)
                 {
                     var plan = new Installer().Install(pack, card, backup + pass, excludes);
                     var expected = Directory.EnumerateFiles(pack, "*", SearchOption.AllDirectories).Select(p => Paths.Relative(pack, p)).ToArray();
                     foreach (var relative in expected)
                     {
-                        if (Paths.Under(Paths.Key(relative), InstallPolicy.HomeMenuTheme) || Catalog.Current.Defaults.Concat(excludes).Any(p => Paths.Under(Paths.Key(relative), Paths.Key(p)))) continue;
+                        var key = Paths.Key(relative);
+                        // MM resources and Android boot settings are only seeded when absent.
+                        bool keepExisting = pass == 1 && (Paths.Under(key, "config/mm-tools") || InstallPolicy.IsAndroidConfig(relative));
+                        if (keepExisting || privateFolders.Any(p => Paths.Under(key, p)))
+                        {
+                            var path = Path.Combine(card, relative);
+                            Assert(!plan.Copy.Contains(relative), "Card-specific file included in copy plan: " + relative);
+                            Assert(pass == 0 ? !File.Exists(path) : File.ReadAllText(path) == "stale file",
+                                "Card-specific file was added or changed: " + relative);
+                            continue;
+                        }
+                        if (Paths.Under(key, InstallPolicy.HomeMenuTheme) || Catalog.Current.Defaults.Concat(excludes).Any(p => Paths.Under(key, Paths.Key(p)))) continue;
                         Assert(plan.Copy.Contains(relative), "Current HATS file silently skipped: " + relative);
                         using var input = File.OpenRead(Path.Combine(pack, relative)); using var installed = File.OpenRead(Path.Combine(card, relative));
                         Assert(SHA256.HashData(input).SequenceEqual(SHA256.HashData(installed)), "Installed bytes differ: " + relative);

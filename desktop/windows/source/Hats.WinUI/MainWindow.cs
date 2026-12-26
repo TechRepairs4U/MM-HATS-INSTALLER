@@ -56,27 +56,49 @@ public sealed class MainWindow : Window
     {
         var grid = new Grid { ColumnSpacing = 12 }; grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); grid.Children.Add(left); Grid.SetColumn(right, 1); grid.Children.Add(right); return grid;
     }
+    bool ConfigureWindow()
+    {
+        // A monitor can disappear during launch. The default window still works.
+        bool compact = true;
+        try
+        {
+            var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var scale = dpi == 0 ? 1d : dpi / 96d;
+            var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            if (display?.WorkArea is { Width: > 0, Height: > 0 } area)
+            {
+                int width = Math.Min((int)(680 * scale), (int)(area.Width * .86)), height = Math.Min((int)(620 * scale), (int)(area.Height * .9));
+                compact = height / scale < 760;
+                AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+                if (AppWindow.Presenter is OverlappedPresenter presenter)
+                {
+                    presenter.PreferredMinimumWidth = Math.Min((int)(500 * scale), width);
+                    presenter.PreferredMinimumHeight = Math.Min((int)(480 * scale), height);
+                }
+            }
+        }
+        catch (Exception e) { AppSettings.Log("Window placement unavailable: " + e.Message); }
+        try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "app_icon.ico")); }
+        catch (Exception e) { AppSettings.Log("Window icon unavailable: " + e.Message); }
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var bar = AppWindow.TitleBar;
+                var background = Windows.UI.Color.FromArgb(255, 13, 10, 20);
+                bar.BackgroundColor = bar.ButtonBackgroundColor = background;
+                bar.ForegroundColor = bar.ButtonForegroundColor = Colors.White;
+                bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(255, 57, 44, 78);
+                bar.InactiveBackgroundColor = bar.ButtonInactiveBackgroundColor = background;
+            }
+        }
+        catch (Exception e) { AppSettings.Log("Title bar customization unavailable: " + e.Message); }
+        return compact;
+    }
     public MainWindow()
     {
         Title = "Magic Monkei · HATS Installer";
-        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        int width = Math.Min((int)(680 * scale), (int)(area.Width * .86)), height = Math.Min((int)(620 * scale), (int)(area.Height * .9));
-        bool compact = height / scale < 760;
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
-        try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "app_icon.ico")); } catch { }
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.PreferredMinimumWidth = Math.Min((int)(500 * scale), width);
-            presenter.PreferredMinimumHeight = Math.Min((int)(480 * scale), height);
-        }
-        AppWindow.TitleBar.BackgroundColor = Windows.UI.Color.FromArgb(255, 13, 10, 20);
-        AppWindow.TitleBar.ForegroundColor = Colors.White;
-        AppWindow.TitleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(255, 13, 10, 20);
-        AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
-        AppWindow.TitleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(255, 57, 44, 78);
-        AppWindow.TitleBar.InactiveBackgroundColor = Windows.UI.Color.FromArgb(255, 13, 10, 20);
-        AppWindow.TitleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(255, 13, 10, 20);
+        bool compact = ConfigureWindow();
         root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) }); root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var header = new Grid { Height = compact ? 64 : 96, Margin = new Thickness(0, -4, 0, 2) };
         // Fit the complete mascot inside the header using the original artwork's aspect ratio.

@@ -21,6 +21,7 @@ PathRegressionTests.Register(Test, args);
 DeviceNameTests.Register(Test, args);
 FormatElevationTests.Register(Test);
 AppUpdateTests.Register(Test, args);
+StartupTests.Register(Test, args);
 InstallRefreshTests.Register(Test, args);
 void Assert(bool condition, string message = "Assertion failed") { if (!condition) throw new Exception(message); }
 void Throws(Action body) { try { body(); } catch { return; } throw new Exception("Expected a failure"); }

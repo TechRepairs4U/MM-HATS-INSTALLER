@@ -1,4 +1,4 @@
-# Magic Monkei HATS Installer for Windows 2.1.10
+# Magic Monkei HATS Installer for Windows 2.1.11
 
 This is the complete Windows application source, including the core installer,
 WinUI interface, artwork, formatting helper, app updater and regression tests.
@@ -12,6 +12,25 @@ powershell -File .\source\test.ps1
 
 NuGet dependencies are restored from the project files. The build produces the
 self-contained x64 executable in `application/`.
+
+### Windows startup
+
+The published EXE includes the WinUI resource index as `resources.pri`.
+This keeps the interface available if a browser saves a second download
+with ` (1)` in the filename or a user renames the app. The installer keeps
+the default Windows appearance and placement if customization is unavailable.
+
+To check a release, close other copies of the installer and run the following
+command on an interactive Windows desktop after building.
+
+```powershell
+powershell -File .\source\test.ps1 -Startup -AppExe .\application\Magic-Monkei-HATS-Installer.x64.exe
+```
+
+The opt-in test starts the published app under three filenames in fresh
+extraction folders. Each instance runs with offline network settings and
+must stay responsive through initial layout and close normally. The normal
+startup drive scan runs. The test never selects Install or Format.
 
 Tested with HATS.MM, HATS.Minimalistic and the three Nexus+MM NX5 editions.
 USB content, game maps, recovery folders, port exclusions and saved fan
