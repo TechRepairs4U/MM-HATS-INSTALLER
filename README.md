@@ -4,7 +4,7 @@ Download the HATS installer for your device:
 
 | Platform | Current download |
 | --- | --- |
-| Windows x64 | [Windows 2.1.10](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/windows-v2.1.10) |
+| Windows x64 | [Windows 2.1.11](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/windows-v2.1.11) |
 | macOS 14+ — Apple Silicon and Intel | [macOS 2.3.2](https://github.com/TechRepairs4U/Hats-App-Mac/releases/tag/macos-v2.3.2) |
 | Nintendo Switch | [Switch v2.1.12](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/v2.1.12) |
 
@@ -55,12 +55,17 @@ contains its own confirmations and installation instructions.
 
 ## App updates
 
+On Windows, select **Options → Check for app updates…** and then **Update & restart**.
+If the installer closes as soon as you open it, [download the fixed Windows EXE](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.11/Magic-Monkei-HATS-Installer.x64.exe).
+Version 2.1.11 fixes startup when a browser adds ` (1)` to the filename or you
+rename the EXE. You can update the Windows app without reinstalling HATS on the SD card.
+
 Windows app updates use stable `windows-v…` releases here and require the direct
 `Magic-Monkei-HATS-Installer.x64.exe` asset. macOS app updates use the separate
 [Hats-App-Mac repository](https://github.com/TechRepairs4U/Hats-App-Mac/releases).
 Older desktop builds without an updater need one manual installation first.
 
-The Switch updater uses this repository's **Latest** release, now `v2.1.10`.
+The Switch updater uses this repository's [**Latest** release](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/latest).
 Older releases and prereleases remain available for existing download links.
 Install the new NSP over the previous app, or update the NRO and restart it.
 

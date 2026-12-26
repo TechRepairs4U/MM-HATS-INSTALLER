@@ -1,5 +1,26 @@
 [
   {
+    "tag": "windows-v2.1.11",
+    "file": "Magic-Monkei-HATS-Installer-2.1.11-Windows-source.zip",
+    "bytes": 1552632,
+    "sha256": "0b8decb87f866e76d89b9a61b5ca46352c1a7270ca0d4ad91c5b2a58981c92eb",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.11/Magic-Monkei-HATS-Installer-2.1.11-Windows-source.zip"
+  },
+  {
+    "tag": "windows-v2.1.11",
+    "file": "Magic-Monkei-HATS-Installer-2.1.11-Windows-x64.zip",
+    "bytes": 90205219,
+    "sha256": "ef8dd7878e071d5b11b3efb34daf260bf74002490734fcc06c99cb89a592c9dd",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.11/Magic-Monkei-HATS-Installer-2.1.11-Windows-x64.zip"
+  },
+  {
+    "tag": "windows-v2.1.11",
+    "file": "Magic-Monkei-HATS-Installer.x64.exe",
+    "bytes": 96130612,
+    "sha256": "fd677056a32d21d3bc8792ad0ffb1b86753bbbb45179eae5532b36c0441f9152",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/windows-v2.1.11/Magic-Monkei-HATS-Installer.x64.exe"
+  },
+  {
     "tag": "v2.1.12",
     "file": "MM-HATS-INSTALLER-2.1.12-source.tar.gz",
     "bytes": 10289479,
