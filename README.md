@@ -6,7 +6,7 @@ Download the HATS installer for your device:
 | --- | --- |
 | Windows x64 | [Windows 2.1.11](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/windows-v2.1.11) |
 | macOS 14+ — Apple Silicon and Intel | [macOS 2.3.2](https://github.com/TechRepairs4U/Hats-App-Mac/releases/tag/macos-v2.3.2) |
-| Nintendo Switch | [Switch v2.1.12](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/v2.1.12) |
+| Nintendo Switch | [Switch v2.1.13](https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/tag/v2.1.13) |
 
 The Nintendo Switch app source is in [switch/](switch/), with a matching source
 archive attached to the Switch release. Build instructions are in
@@ -17,6 +17,12 @@ These updates protect USB game links and recovery files when refreshing HATS.MM,
 HATS.Minimalistic and Nexus+MM. The installers clear old patches and startup
 files for retired services and fill in missing MM installer resources.
 See [Switch changes](switch/INSTALL-REFRESH.txt) and [Windows source](desktop/windows/README.md).
+
+Switch 2.1.13 recovers from a busy GitHub file server (HTTP 503, error
+`0x66A`) by checking the same protection list through the GitHub API.
+If your pack already downloaded, open **Cached Downloads**, select the
+pack and choose **Launch** again. Both editions still require a valid
+protection list before installation.
 
 Switch 2.1.12 retries files in use during backup. If a file under
 `atmosphere` or `switch` is still locked and can be safely backed up on

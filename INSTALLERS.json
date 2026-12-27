@@ -1,5 +1,26 @@
 [
   {
+    "tag": "v2.1.13",
+    "file": "MM-HATS-INSTALLER-2.1.13-source.tar.gz",
+    "bytes": 10293377,
+    "sha256": "31b8407d8c5ed248185a592b50d244a894f28582f32d5c98544f7d5ec1cbf333",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.13/MM-HATS-INSTALLER-2.1.13-source.tar.gz"
+  },
+  {
+    "tag": "v2.1.13",
+    "file": "MM-HATS-INSTALLER-2.1.13.nsp",
+    "bytes": 8755416,
+    "sha256": "0dfe6bd09b4d35382b491d820bea9e8fc45c64f45faee14e1914ceacb03f3d25",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.13/MM-HATS-INSTALLER-2.1.13.nsp"
+  },
+  {
+    "tag": "v2.1.13",
+    "file": "MM-HATS-INSTALLER-2.1.13.zip",
+    "bytes": 5696457,
+    "sha256": "8bf67639c65ad42c499926d01272c242b7878dcf91d12deea2567804cab220a4",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.13/MM-HATS-INSTALLER-2.1.13.zip"
+  },
+  {
     "tag": "windows-v2.1.11",
     "file": "Magic-Monkei-HATS-Installer-2.1.11-Windows-source.zip",
     "bytes": 1552632,
