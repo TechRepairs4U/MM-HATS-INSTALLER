@@ -1,4 +1,10 @@
-MM HATS INSTALLER 2.1.13
+MM HATS INSTALLER 2.1.14
+
+Fetch Firmware loads releases first, then looks up optional fuse counts.
+Use X to retry or Y to choose a local firmware folder if the list is
+unavailable. You can test opening the list and pressing B to go back
+without installing firmware. If the app closes, keep /hats-install.log
+and the matching crash report from /atmosphere/crash_reports/.
 
 If GitHub returns HTTP 503 while checking the protection list, the installer
 now tries the same live list through the GitHub API. It can retry the original

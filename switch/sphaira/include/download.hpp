@@ -70,6 +70,11 @@ struct Flags {
     u32 m_flags{Flag_None};
 };
 
+// Optional cap on the decoded body for in-memory responses. Zero is unlimited.
+struct MemoryLimit {
+    size_t bytes{};
+};
+
 struct Port {
     Port() = default;
     Port(u16 port) : m_port{port} {}
@@ -292,6 +297,7 @@ struct Api {
     auto& GetFields() const { return m_fields.m_str; }
     auto& GetHeader() const { return m_header; }
     auto& GetFlags() const { return m_flags.m_flags; }
+    auto GetMemoryLimit() const { return m_memory_limit.bytes; }
     auto& GetPath() const { return m_path; }
     auto& GetPort() const { return m_port.m_port; }
     auto& GetCustomRequest() const { return m_custom_request.m_str; }
@@ -310,6 +316,7 @@ struct Api {
     void SetOption(Fields&& v) { m_fields = v; }
     void SetOption(Header&& v) { m_header = v; }
     void SetOption(Flags&& v) { m_flags = v; }
+    void SetOption(MemoryLimit&& v) { m_memory_limit = v; }
     void SetOption(Path&& v) { m_path = v; }
     void SetOption(Port&& v) { m_port = v; }
     void SetOption(CustomRequest&& v) { m_custom_request = v; }
@@ -340,6 +347,7 @@ private:
     Fields m_fields{};
     Header m_header{};
     Flags m_flags{};
+    MemoryLimit m_memory_limit{};
     Path m_path{};
     Port m_port{};
     CustomRequest m_custom_request{};

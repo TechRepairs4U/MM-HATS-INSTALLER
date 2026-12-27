@@ -1,5 +1,22 @@
 # Host-side regression checks
 
+After CMake has populated yyjson, run the two firmware checks from this
+directory's parent with Python 3, GCC and a C++20 compiler.
+
+    python3 tests/firmware_fetch_test.py
+    python3 tests/download_cache_test.py
+
+The first test runs the menu callbacks with a simulated queue. Pass saved
+release and fuse JSON files as two optional arguments to check real metadata.
+Neither test downloads or installs firmware. The second test exercises the
+shared download cache from four threads using a temporary file.
+
+On a Switch, open Fetch Firmware, press B during loading, then reopen the menu
+and press X repeatedly. Check that the list appears once, B returns to the
+home screen, and Y opens the local picker even with Wi-Fi disabled. Cancel
+the picker without selecting firmware. Check /hats-install.log for the last
+completed step if the app closes.
+
 `devoptab_registration_test.py` covers the v2.1.4 certificate mount failure.
 It compiles the actual pinned devkitPro newlib registration functions on the
 host, reproduces the obsolete startup workaround exhausting all device slots,

@@ -50,6 +50,7 @@ struct UploadStruct {
 
 struct DataStruct {
     std::vector<u8> data;
+    size_t memory_limit{};
     s64 offset{};
     fs::File f{};
     s64 file_offset{};
@@ -77,10 +78,9 @@ struct Cache {
 
         if (!m_json) {
             auto json_in = yyjson_read_file(JSON_PATH, YYJSON_READ_NOFLAG, nullptr, nullptr);
-            if (json_in) {
+            if (json_in && yyjson_is_obj(yyjson_doc_get_root(json_in))) {
                 log_write("loading old json doc\n");
                 m_json = yyjson_doc_mut_copy(json_in, nullptr);
-                yyjson_doc_free(json_in);
                 m_root = yyjson_mut_doc_get_root(m_json);
             } else {
                 log_write("creating new json doc\n");
@@ -88,9 +88,13 @@ struct Cache {
                 m_root = yyjson_mut_obj(m_json);
                 yyjson_mut_doc_set_root(m_json, m_root);
             }
+            yyjson_doc_free(json_in);
         }
 
-        if (!m_json) {
+        if (!m_json || !m_root) {
+            yyjson_mut_doc_free(m_json);
+            m_json = nullptr;
+            m_root = nullptr;
             return false;
         }
 
@@ -119,11 +123,13 @@ struct Cache {
         yyjson_mut_doc_free(m_json);
         m_json = nullptr;
         m_root = nullptr;
+        m_cache.clear();
         log_write("[ETAG] exit\n");
     }
 
     void get(const fs::FsPath& path, curl::Header& header) {
-        ON_SCOPE_EXIT(mutexUnlock(&m_mutex));
+        SCOPED_MUTEX(&m_mutex);
+        if (!m_root) return;
 
         const auto [etag, last_modified] = get_internal(path);
         if (!etag.empty()) {
@@ -136,7 +142,8 @@ struct Cache {
     }
 
     void set(const fs::FsPath& path, const curl::Header& value) {
-        ON_SCOPE_EXIT(mutexUnlock(&m_mutex));
+        SCOPED_MUTEX(&m_mutex);
+        if (!m_root) return;
 
         std::string etag_str;
         std::string last_modified_str;
@@ -155,10 +162,6 @@ struct Cache {
 
 private:
     auto get_internal(const fs::FsPath& path) -> Value {
-        if (!fs::FsNativeSd().FileExists(path)) {
-            return {};
-        }
-
         const auto kkey = generate_key_from_path(path);
         const auto it = m_cache.find(kkey);
         if (it != m_cache.end()) {
@@ -267,7 +270,8 @@ struct ThreadEntry {
         R_UNLESS(m_curl != nullptr, Result_CurlFailedEasyInit);
 
         ueventCreate(&m_uevent, true);
-        R_TRY(utils::CreateThread(&m_thread, ThreadFunc, this, 1024*32));
+        // Leave headroom for TLS negotiation on each download worker.
+        R_TRY(utils::CreateThread(&m_thread, ThreadFunc, this, 1024*128));
         R_TRY(threadStart(&m_thread));
         R_SUCCEED();
     }
@@ -503,8 +507,11 @@ auto WriteMemoryCallback(void *contents, size_t size, size_t num_files, void *us
     auto data_struct = static_cast<DataStruct*>(userp);
     const auto realsize = size * num_files;
 
-    // give it more memory
-    if (data_struct->data.capacity() < data_struct->offset + realsize) {
+    // Apply the cap to bytes after decompression, including chunked responses.
+    if (data_struct->memory_limit && realsize > data_struct->memory_limit - data_struct->data.size()) {
+        return 0;
+    }
+    if (!data_struct->memory_limit && data_struct->data.capacity() < data_struct->offset + realsize) {
         data_struct->data.reserve(data_struct->data.capacity() + CHUNK_SIZE);
     }
 
@@ -612,6 +619,7 @@ auto EncodeUrl(const std::string& url) -> std::string {
 }
 
 void SetCommonCurlOptions(CURL* curl, const Api& e) {
+    CURL_EASY_SETOPT_LOG(curl, CURLOPT_NOSIGNAL, 1L);
     CURL_EASY_SETOPT_LOG(curl, CURLOPT_USERAGENT, API_AGENT);
     CURL_EASY_SETOPT_LOG(curl, CURLOPT_FOLLOWLOCATION, 1L);
     CURL_EASY_SETOPT_LOG(curl, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -731,8 +739,8 @@ auto DownloadInternal(CURL* curl, const Api& e) -> ApiResult {
         }
     }
 
-    // reserve the first chunk
-    chunk.data.reserve(CHUNK_SIZE);
+    chunk.memory_limit = e.GetMemoryLimit();
+    if (!chunk.memory_limit) chunk.data.reserve(CHUNK_SIZE);
 
     curl_easy_reset(curl);
     SetCommonCurlOptions(curl, e);
@@ -963,10 +971,11 @@ void my_unlock(CURL *handle, curl_lock_data data, void *useptr) {
 void ThreadEntry::ThreadFunc(void* p) {
     auto data = static_cast<ThreadEntry*>(p);
 
-    if (!g_cache.init()) {
+    const bool cache_ready = g_cache.init();
+    if (!cache_ready) {
         log_write("failed to init json cache\n");
     }
-    ON_SCOPE_EXIT(g_cache.exit());
+    ON_SCOPE_EXIT(if (cache_ready) g_cache.exit());
 
     while (g_running) {
         auto rc = waitSingle(waiterForUEvent(&data->m_uevent), UINT64_MAX);
@@ -1061,11 +1070,9 @@ auto Init() -> bool {
 
     g_curl_share = curl_share_init();
     if (g_curl_share) {
-        CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);
+        // Keep connection pools, cookies and PSL data private to each worker.
         CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
         CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
-        CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
-        CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_PSL);
         CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_LOCKFUNC, my_lock);
         CURL_SHARE_SETOPT_LOG(g_curl_share, CURLSHOPT_UNLOCKFUNC, my_unlock);
     }

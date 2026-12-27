@@ -1,10 +1,17 @@
-# MM HATS INSTALLER v2.1.13
+# MM HATS INSTALLER v2.1.14
 
 <p align="center">
   <img src="images/home-screen-preview.png" width="65%" />
 </p>
 
 Custom HATS installer for Magic Monkei.
+
+Version 2.1.14 addresses a crash when opening **Fetch Firmware**. The menu
+loads the release list first and looks up fuse counts separately. If the
+list is unavailable, press **X** to retry or **Y** for a local folder.
+A missing fuse count appears as **?**. Fetching the list does not start
+an installation. If the app closes, keep the last firmware lines from
+`/hats-install.log` and the matching Atmosphère crash report.
 
 Version 2.1.13 fixes the `0x66A` interruption caused by HTTP 503 when
 checking the GitHub protection list. The NSP and NRO can now retrieve the

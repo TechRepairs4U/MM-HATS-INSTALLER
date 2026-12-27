@@ -4,28 +4,13 @@
 #include "ui/list.hpp"
 #include "fs.hpp"
 #include "running_build.hpp"
+#include "firmware_catalog.hpp"
 #include <string>
 #include <vector>
 #include <unordered_map>
 #include <functional>
 
 namespace sphaira::ui::menu::hats {
-
-struct FirmwareEntry {
-    std::string tag_name;
-    std::string name;
-    std::string published_at;
-    std::string download_url;
-    std::string asset_name;
-    u64 size{};
-    bool prerelease{};
-    int fuse_count{-1}; // -1 means unknown
-};
-
-struct FuseEntry {
-    std::string version;
-    u64 fuses_production;
-};
 
 struct FirmwareMenu final : MenuBase {
     explicit FirmwareMenu(bool open_local_picker = false);
@@ -63,7 +48,7 @@ private:
     bool m_open_local_picker{false};
     bool m_local_only{false};
     bool m_local_selection_started{false};
-    bool m_fuses_loaded{false};
+    bool m_fuses_loading{false};
     std::string m_error_message;
     std::string m_current_firmware;
     sphaira::hats::RunningBuildInfo m_running_build;

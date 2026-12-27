@@ -11,13 +11,11 @@
 #include "download.hpp"
 #include "fs.hpp"
 #include "i18n.hpp"
-#include "yyjson_helper.hpp"
 #include "hats_version.hpp"
 #include "threaded_file_transfer.hpp"
 #include "ams_su.h"
 #include "firmware_version.hpp"
 
-#include <yyjson.h>
 #include <cstring>
 #include <sstream>
 #include <memory>
@@ -30,8 +28,6 @@ namespace sphaira::ui::menu::hats {
 namespace {
 
 constexpr const char* CACHE_PATH = "/switch/mm-tools/cache/hats";
-constexpr const char* RELEASES_CACHE = "/switch/mm-tools/cache/hats/firmware_releases.json";
-constexpr const char* FUSES_CACHE = "/switch/mm-tools/cache/hats/fuses.json";
 constexpr const char* FUSES_URL = "https://raw.githubusercontent.com/sthetix/FuseNCA/master/fuses.json";
 constexpr const char* DOWNLOAD_TEMP = "/switch/mm-tools/cache/hats/firmware.zip";
 constexpr const char* FIRMWARE_DEST = "/firmware";
@@ -186,65 +182,6 @@ private:
     const CancelCallback m_cancel_callback;
 };
 
-void from_json(yyjson_val* json, FirmwareEntry& e) {
-    JSON_OBJ_ITR(
-        JSON_SET_STR(tag_name);
-        JSON_SET_STR(name);
-        JSON_SET_STR(published_at);
-        JSON_SET_BOOL(prerelease);
-
-        case cexprHash("assets"): {
-            if (yyjson_is_arr(val)) {
-                size_t idx, max;
-                yyjson_val* hit;
-                yyjson_arr_foreach(val, idx, max, hit) {
-                    if (!yyjson_is_obj(hit)) continue;
-
-                    auto name_val = yyjson_obj_get(hit, "name");
-                    auto url_val = yyjson_obj_get(hit, "browser_download_url");
-                    auto size_val = yyjson_obj_get(hit, "size");
-
-                    if (name_val && url_val) {
-                        const char* name_str = yyjson_get_str(name_val);
-                        if (name_str && strstr(name_str, ".zip")) {
-                            e.asset_name = name_str;
-                            e.download_url = yyjson_get_str(url_val);
-                            if (size_val) {
-                                e.size = yyjson_get_uint(size_val);
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        } break;
-    );
-}
-
-void from_json(const fs::FsPath& path, std::vector<FirmwareEntry>& entries) {
-    JSON_INIT_VEC_FILE(path, nullptr, nullptr);
-    if (yyjson_is_arr(json)) {
-        JSON_ARR_ITR(entries);
-    }
-}
-
-void from_json(yyjson_val* json, FuseEntry& e) {
-    JSON_OBJ_ITR(
-        JSON_SET_STR(version);
-        JSON_SET_UINT(fuses_production);
-    );
-}
-
-void from_json(const fs::FsPath& path, std::vector<FuseEntry>& entries) {
-    JSON_INIT_VEC_FILE(path, nullptr, nullptr);
-    // Get the "data" array from the JSON
-    auto data_val = yyjson_obj_get(json, "data");
-    if (data_val && yyjson_is_arr(data_val)) {
-        json = data_val;
-        JSON_ARR_ITR(entries);
-    }
-}
-
 auto DownloadAndExtract(ProgressBox* pbox, const FirmwareEntry& release) -> Result {
     fs::FsNativeSd fs;
     Result fs_result = fs.GetFsOpenResult();
@@ -334,11 +271,7 @@ auto DownloadAndExtract(ProgressBox* pbox, const FirmwareEntry& release) -> Resu
 FirmwareMenu::FirmwareMenu(bool open_local_picker) : MenuBase{"Firmware Releases", MenuFlag_None}
 , m_open_local_picker{open_local_picker}
 , m_local_only{open_local_picker} {
-    fs::FsNativeSd().CreateDirectoryRecursively(CACHE_PATH);
-
-    m_current_firmware = sphaira::hats::getSystemFirmware();
-    m_running_build = sphaira::hats::getRunningBuildInfo();
-
+    hats_log_write("firmware: opening %s menu\n", open_local_picker ? "local" : "online");
     this->SetActions(
         std::make_pair(Button::A, Action{"Download"_i18n, [this](){
             if (!m_releases.empty() && !m_loading) {
@@ -349,7 +282,6 @@ FirmwareMenu::FirmwareMenu(bool open_local_picker) : MenuBase{"Firmware Releases
             SetPop();
         }}),
         std::make_pair(Button::X, Action{"Refresh"_i18n, [this](){
-            m_loaded = false;
             FetchReleases();
         }}),
         std::make_pair(Button::Y, Action{"Local"_i18n, [this](){
@@ -487,6 +419,7 @@ void FirmwareMenu::Draw(NVGcontext* vg, Theme* theme) {
 
 void FirmwareMenu::OnFocusGained() {
     MenuBase::OnFocusGained();
+    hats_log_write("firmware: reading system information\n");
     m_current_firmware = sphaira::hats::getSystemFirmware();
     m_running_build = sphaira::hats::getRunningBuildInfo();
 
@@ -506,8 +439,6 @@ void FirmwareMenu::OnFocusGained() {
     if (!m_loaded && !m_loading) {
         FetchReleases();
     }
-    // Always try to fetch fuses (non-fatal if fails)
-    FetchFuses();
 }
 
 void FirmwareMenu::SetIndex(s64 index) {
@@ -519,102 +450,74 @@ void FirmwareMenu::SetIndex(s64 index) {
 }
 
 void FirmwareMenu::FetchReleases() {
+    if (m_loading) return;
     m_loading = true;
     m_error_message.clear();
     m_releases.clear();
+    SetIndex(0);
 
-    // Get firmware URL from config
-    auto app = App::GetApp();
-    const std::string firmware_url = app->m_firmware_url.Get();
-
-    curl::Api().ToFileAsync(
-        curl::Url{firmware_url},
-        curl::Path{RELEASES_CACHE},
-        curl::Flags{curl::Flag_Cache},
+    // Keep the two small metadata responses private to this menu instance.
+    // An interrupted download or a previous menu must not supply this list.
+    hats_log_write("firmware: fetching release list\n");
+    const bool queued = curl::Api().ToMemoryAsync(
+        curl::Url{App::GetApp()->m_firmware_url.Get()},
+        curl::Flags{curl::Flag_VerifyTls},
+        curl::MemoryLimit{firmware_catalog::MaxBytes},
         curl::StopToken{this->GetToken()},
-        curl::Header{
-            {"Accept", "application/vnd.github+json"},
-        },
+        curl::Header{{"Accept", "application/vnd.github+json"}},
         curl::OnComplete{[this](auto& result) {
             m_loading = false;
             m_loaded = true;
-
-            if (!result.success) {
-                m_error_message = "Failed to fetch releases. Check your internet connection.";
-                log_write("firmware: failed to fetch releases\n");
-                App::Push<OptionBox>(
-                    "Failed to fetch firmware releases.\n\nUse a local extracted firmware folder instead?",
-                    "Cancel"_i18n, "Local Folder"_i18n, 1,
-                    [this](auto op_index) {
-                        if (op_index && *op_index == 1) {
-                            SelectLocalFirmware();
-                        }
-                    });
-                return false;
+            hats_log_write("firmware: release response HTTP %ld, %zu bytes\n", result.code, result.data.size());
+            if (result.success) {
+                m_releases = firmware_catalog::Releases(result.data.data(), result.data.size());
+            }
+            if (m_releases.empty()) {
+                m_error_message = result.success
+                    ? "No usable firmware releases. X to retry or Y for a local folder."
+                    : "Unable to fetch releases. X to retry or Y for a local folder.";
+                hats_log_write("firmware: %s\n", m_error_message.c_str());
+                return;
             }
 
-            from_json(result.path, m_releases);
-
-            // Populate fuse counts for releases (if fuse data is already loaded)
+            hats_log_write("firmware: loaded %zu releases\n", m_releases.size());
             for (auto& release : m_releases) {
                 release.fuse_count = GetFuseCount(release.tag_name);
             }
-
-            if (m_releases.empty()) {
-                m_error_message = "No releases found.";
-            } else {
-                log_write("firmware: loaded %zu releases\n", m_releases.size());
-                SetIndex(0);
-            }
-
-            return true;
+            SetIndex(0);
+            FetchFuses();
         }}
     );
+    if (!queued) {
+        m_loading = false;
+        m_loaded = true;
+        m_error_message = "Cannot start request. X to retry or Y for a local folder.";
+        hats_log_write("firmware: could not queue release request\n");
+    }
 }
 
 void FirmwareMenu::FetchFuses() {
-    // Check if already loaded
-    if (m_fuses_loaded) {
-        return;
-    }
-
-    curl::Api().ToFileAsync(
+    // Fuse counts are optional. Do not hold up the list or retry on every focus change.
+    if (m_fuses_loading || !m_fuse_map.empty()) return;
+    hats_log_write("firmware: fetching optional fuse counts\n");
+    m_fuses_loading = curl::Api().ToMemoryAsync(
         curl::Url{FUSES_URL},
-        curl::Path{FUSES_CACHE},
-        curl::Flags{curl::Flag_Cache},
+        curl::Flags{curl::Flag_VerifyTls},
+        curl::MemoryLimit{firmware_catalog::MaxBytes},
         curl::StopToken{this->GetToken()},
         curl::OnComplete{[this](auto& result) {
-            if (!result.success) {
-                log_write("firmware: failed to fetch fuses.json\n");
-                // Non-fatal, continue without fuse data
-                return false;
+            m_fuses_loading = false;
+            if (result.success) {
+                m_fuse_map = firmware_catalog::Fuses(result.data.data(), result.data.size());
             }
-
-            std::vector<FuseEntry> fuse_entries;
-            from_json(result.path, fuse_entries);
-
-            // Build the fuse map
-            m_fuse_map.clear();
-            for (const auto& entry : fuse_entries) {
-                m_fuse_map[entry.version] = static_cast<int>(entry.fuses_production);
-            }
-
-            m_fuses_loaded = true;
-            log_write("firmware: loaded %zu fuse entries\n", m_fuse_map.size());
-
-            // Get current firmware's fuse count
+            hats_log_write("firmware: fuse response HTTP %ld, %zu entries\n", result.code, m_fuse_map.size());
             m_current_fuse_count = GetFuseCount(m_current_firmware);
-            log_write("firmware: current firmware %s has %d fuses\n",
-                      m_current_firmware.c_str(), m_current_fuse_count);
-
-            // Update releases with fuse counts
             for (auto& release : m_releases) {
                 release.fuse_count = GetFuseCount(release.tag_name);
             }
-
-            return true;
         }}
     );
+    if (!m_fuses_loading) hats_log_write("firmware: could not queue fuse request\n");
 }
 
 int FirmwareMenu::GetFuseCount(const std::string& version) {
@@ -626,7 +529,7 @@ int FirmwareMenu::GetFuseCount(const std::string& version) {
 }
 
 void FirmwareMenu::DownloadFirmware() {
-    if (m_releases.empty() || m_index >= (s64)m_releases.size()) {
+    if (m_releases.empty() || m_index < 0 || m_index >= (s64)m_releases.size()) {
         return;
     }
 
