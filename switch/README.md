@@ -1,10 +1,16 @@
-# MM HATS INSTALLER v2.1.9
+# MM HATS INSTALLER v2.1.13
 
 <p align="center">
   <img src="images/home-screen-preview.png" width="65%" />
 </p>
 
 Custom HATS installer for Magic Monkei.
+
+Version 2.1.13 fixes the `0x66A` interruption caused by HTTP 503 when
+checking the GitHub protection list. The NSP and NRO can now retrieve the
+same list through the GitHub Contents API. Retry **Launch** using the
+completed pack in **Cached Downloads**. A valid list is still required
+before backup or installation.
 
 v2.1.9 removes the HATS marker-file/release-note compatibility gate from the
 firmware workflow. Firmware screens and confirmations read the current system
@@ -109,7 +115,9 @@ Before installing a HATS pack, the tool can automatically back up Atmosphere cor
 
 ### Game, port and mod protection
 
-Immediately after choosing **Launch**, both downloaded and cached HATS installs fetch [TechRepairs4U/HATS/hats-exclusions.json](https://github.com/TechRepairs4U/HATS/blob/main/hats-exclusions.json) from `main`. Edits take effect on the next install without rebuilding the app. The request uses HTTPS certificate verification, a fresh request URL and no cached fallback. If the request fails, is cancelled, or returns an invalid/oversized list, installation stops before backup, Hekate configuration or changes to installed pack files. Keep the console clock accurate for HTTPS verification.
+Immediately after choosing **Launch**, both downloaded and cached HATS installs fetch [TechRepairs4U/HATS/hats-exclusions.json](https://github.com/TechRepairs4U/HATS/blob/main/hats-exclusions.json) from `main`. Edits take effect on the next install without rebuilding the app. If the raw file server is busy (including HTTP 503), the installer automatically requests the same file through the GitHub Contents API. A transient failure can trigger one final retry after a short pause. The app logs each attempt to `/hats-install.log`.
+
+Both routes verify HTTPS certificates and require a fresh, validated list. Cancellation, certificate errors, invalid or oversized lists and exhausted retries stop the install before backup, Hekate configuration or changes to installed pack files. Keep the console clock accurate for HTTPS verification. If GitHub stays busy, retry **Launch** later using the completed pack in **Cached Downloads**.
 
 The `schema_version: 1` document supplies `preserve_paths`, an array of SD-relative file or folder paths. Matches ignore ASCII case, accept either slash separator, and include descendants without matching similarly named sibling folders. Excluded paths are skipped during backup, deletion and pack copying, even when the destination does not yet exist. This includes root folders such as `fallout1`, `fallout2`, `Games/Jazz2` and individual files such as `saltysd/exceptions.txt`. Exclusions override recognised utility files and sysmodules. Parents containing excluded files are retained.
 

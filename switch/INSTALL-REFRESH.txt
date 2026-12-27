@@ -1,4 +1,10 @@
-MM HATS INSTALLER 2.1.12
+MM HATS INSTALLER 2.1.13
+
+If GitHub returns HTTP 503 while checking the protection list, the installer
+now tries the same live list through the GitHub API. It can retry the original
+request once after a brief pause. Both online and cached packs still need a
+valid list before backup or installation. If GitHub stays busy, try Launch
+again later. You can reuse a completed pack from Cached Downloads.
 
 Install the full NRO ZIP or the NSP, then close and reopen the application.
 The NRO includes the matching payload and repairs its companion files on startup.

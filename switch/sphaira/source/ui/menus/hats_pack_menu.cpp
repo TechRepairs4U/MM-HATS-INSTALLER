@@ -18,12 +18,12 @@
 #include "threaded_file_transfer.hpp"
 #include "utils/utils.hpp"
 #include "hats_contents_policy.hpp"
+#include "hats_exclusion_download.hpp"
 
 #include <yyjson.h>
 #include <dirent.h>
 #include <cstring>
 #include <ctime>
-#include <curl/curl.h>
 
 namespace sphaira::ui::menu::hats {
 
@@ -95,65 +95,30 @@ auto FetchGithubExclusions(ProgressBox* pbox, mm_contents_policy& policy, std::s
         return Result_ExclusionsUnavailable;
     }
     ON_SCOPE_EXIT(romfsExit());
-    struct Transfer {
-        ProgressBox* pbox;
-        std::vector<char> data;
-    } transfer{pbox, {}};
-    auto* request = curl_easy_init();
-    error = "Could not initialise the exclusion-list request.";
-    R_UNLESS(request, Result_ExclusionsUnavailable);
-    ON_SCOPE_EXIT(curl_easy_cleanup(request));
-    auto* headers = curl_slist_append(nullptr, "Cache-Control: no-cache, no-store, max-age=0");
-    error = "Could not allocate the exclusion-list request headers.";
-    R_UNLESS(headers, Result_ExclusionsUnavailable);
-    ON_SCOPE_EXIT(curl_slist_free_all(headers));
-    // A new URL and no local HTTP cache make edits visible on the next install.
-    const auto url = std::string(HATS_EXCLUSIONS_URL) + "?mm_install=" + std::to_string(armGetSystemTick());
-    char curl_error[CURL_ERROR_SIZE]{};
-    curl_easy_setopt(request, CURLOPT_ERRORBUFFER, curl_error);
-    curl_easy_setopt(request, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(request, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(request, CURLOPT_USERAGENT, "MM-HATS-INSTALLER");
-    curl_easy_setopt(request, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(request, CURLOPT_SSL_VERIFYPEER, 1L);
-    curl_easy_setopt(request, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(request, CURLOPT_CAINFO, "romfs:/hats-ca-bundle.pem");
-    curl_easy_setopt(request, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(request, CURLOPT_TIMEOUT, 45L);
-    curl_easy_setopt(request, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(HATS_EXCLUSIONS_MAX_JSON));
-    curl_easy_setopt(request, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(request, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(request, CURLOPT_XFERINFODATA, &transfer);
-    curl_easy_setopt(request, CURLOPT_XFERINFOFUNCTION,
-        +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-            return static_cast<Transfer*>(context)->pbox->ShouldExit() ? 1 : 0;
-        });
-    curl_easy_setopt(request, CURLOPT_WRITEDATA, &transfer);
-    curl_easy_setopt(request, CURLOPT_WRITEFUNCTION,
-        +[](char* data, size_t size, size_t count, void* context) -> size_t {
-            auto& state = *static_cast<Transfer*>(context);
-            if (state.pbox->ShouldExit() || (size && count > HATS_EXCLUSIONS_MAX_JSON / size)) return 0;
-            const size_t bytes = size * count;
-            if (bytes > HATS_EXCLUSIONS_MAX_JSON - state.data.size()) return 0;
-            state.data.insert(state.data.end(), data, data + bytes);
-            return bytes;
-        });
-    const auto result = curl_easy_perform(request);
-    long status = 0;
-    curl_easy_getinfo(request, CURLINFO_RESPONSE_CODE, &status);
-    R_TRY(pbox->ShouldExitResult());
-    if (result != CURLE_OK || status != 200) {
-        hats_log_write("hats: exclusions: curl %d (%s), HTTP %ld: %s\n",
-            static_cast<int>(result), curl_easy_strerror(result), status, curl_error);
-        error = "GitHub exclusion list: curl " + std::to_string(result);
-        if (status) error += ", HTTP " + std::to_string(status);
-        error += ".\n";
-        std::string detail = *curl_error ? curl_error : curl_easy_strerror(result);
-        if (detail.size() > 150) detail = detail.substr(0, 147) + "...";
-        error += detail;
-        return Result_ExclusionsUnavailable;
-    }
-    R_UNLESS(ParseGithubExclusions(policy, transfer.data.data(), transfer.data.size()), Result_ExclusionsInvalid);
+    auto cancelled = [pbox] { return pbox->ShouldExit(); };
+    auto request = [&](exclusions::Source source, int attempt) {
+        if (attempt == 1) pbox->NewTransfer("Trying the GitHub API for the protection list...");
+        if (attempt == 2) pbox->NewTransfer("Retrying the protection list (3/3)...");
+        auto reply = exclusions::Download(source, std::to_string(armGetSystemTick()),
+            "romfs:/hats-ca-bundle.pem", cancelled);
+        hats_log_write("hats: exclusions %d/3 (%s): curl %d, HTTP %ld: %s\n",
+            attempt + 1, source == exclusions::Source::Raw ? "raw" : "contents",
+            static_cast<int>(reply.code), reply.status, reply.detail.c_str());
+        if (reply.code == CURLE_OK && reply.status == 200) return reply;
+        if (reply.status >= 500 || reply.status == 429 || reply.status == 403) {
+            error = "GitHub is unavailable (HTTP " + std::to_string(reply.status) +
+                "). Wait a few minutes and try Launch again.";
+        } else if (reply.code == CURLE_PEER_FAILED_VERIFICATION || reply.code == CURLE_SSL_CACERT_BADFILE) {
+            error = "Could not verify GitHub. Check the console date and time, then retry.";
+        } else {
+            error = "Could not download the GitHub protection list. Check your connection and try Launch again.";
+        }
+        return reply;
+    };
+    const auto outcome = exclusions::Fetch(policy, request, cancelled, [] { svcSleepThread(100'000'000); });
+    if (outcome == exclusions::Outcome::Cancelled) return Result_TransferCancelled;
+    if (outcome == exclusions::Outcome::Invalid) return Result_ExclusionsInvalid;
+    R_UNLESS(outcome == exclusions::Outcome::Ready, Result_ExclusionsUnavailable);
     error.clear();
     hats_log_write("hats: fetched %u GitHub exclusions\n", policy.preserve_count);
     return 0;
