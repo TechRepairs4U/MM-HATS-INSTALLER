@@ -1,5 +1,26 @@
 [
   {
+    "tag": "v2.1.14",
+    "file": "MM-HATS-INSTALLER-2.1.14-source.tar.gz",
+    "bytes": 10297893,
+    "sha256": "3a99b101c32a6b5a9aab8d6d14ee7d8e657e4781af9d396a361c49f225ef8479",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.14/MM-HATS-INSTALLER-2.1.14-source.tar.gz"
+  },
+  {
+    "tag": "v2.1.14",
+    "file": "MM-HATS-INSTALLER-2.1.14.nsp",
+    "bytes": 8754904,
+    "sha256": "2370af0d87ae948ee32cfc88280ef826b1f6894c3efc3aa9250bd663069863f8",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.14/MM-HATS-INSTALLER-2.1.14.nsp"
+  },
+  {
+    "tag": "v2.1.14",
+    "file": "MM-HATS-INSTALLER-2.1.14.zip",
+    "bytes": 5695945,
+    "sha256": "e8cee5f1b9472afa647c0263540e2bf2a7847e5067287e0cccbadff5af8e68c0",
+    "url": "https://github.com/TechRepairs4U/MM-HATS-INSTALLER/releases/download/v2.1.14/MM-HATS-INSTALLER-2.1.14.zip"
+  },
+  {
     "tag": "v2.1.13",
     "file": "MM-HATS-INSTALLER-2.1.13-source.tar.gz",
     "bytes": 10293377,
